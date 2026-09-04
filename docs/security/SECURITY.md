@@ -1,6 +1,6 @@
 # Security
 
-**Status as of Phase 01 (2026-12-03, branch `phase-01-foundation`).** Each control below is marked **implemented** (in code, with tests where noted) or **open**. Update this file whenever a finding is fixed or found (see `AGENTS.md`).
+**Status as of Phase 02 (2026-12-03; Phase 01 merged, Phase 02 uncommitted on `main`).** Each control below is marked **implemented** (in code, with tests where noted) or **open**. Update this file whenever a finding is fixed or found (see `AGENTS.md`).
 
 ## 1. Security model
 
@@ -10,6 +10,7 @@
 | Auth gate | `proxy.ts` redirects signed-out page requests and returns 401 to account APIs; `?next=` is limited to same-site paths | `proxy.ts` | implemented, tested (`tests/api/auth.test.ts`) |
 | Authorization | Plan limits and paid features are checked on the server (`resolveEntitlements`, `scanDenial`, `featureDenial`); the scan count, site slot and report are saved atomically by `record_scan()` | `lib/entitlements*.ts`, `app/api/analyze` | implemented, tested |
 | Database | RLS on every table; users can only SELECT their own rows (and DELETE their own scans); all writes go through the service role or SECURITY DEFINER functions executable by `service_role` only | live schema: `supabase/baseline/` | implemented (verified live 2026-12-03) |
+| AI agent (Ari) | Session required; the conversation must belong to the user; 10 messages/min and a daily cap by plan; every tool call is checked in code (tool exists, input validated against a closed schema, 40 calls/min, 15 s timeout) and reads only through the user's RLS client plus a `user_id` filter; tools are read-only; a scan is only *proposed* and runs through `/api/analyze` after the user presses a button; tool results are size-capped and fenced as untrusted; replies render without HTML and link only to AriClear pages; errors to the browser are short fixed messages | `lib/agent/**`, `app/api/agent/**`, `app/agent/components/RichText.tsx` | implemented, tested (`tests/unit/agent-*.test.ts`, `tests/api/agent.test.ts`) |
 | Payments | Stripe signature verified on the raw body; plan granted only by the webhook; idempotent on event id and session id; DB errors return 500 so Stripe retries | `app/api/billing/webhook` | implemented, tested (`tests/api/webhook.test.ts`) |
 | SSRF | Every user-supplied URL is fetched through `safeFetch`: http(s) only, ports 80/443, no credentials, DNS resolved and every address must be public, redirects re-checked on each hop, time and size caps | `lib/security/safeFetch.ts` | implemented, tested (`tests/unit/safeFetch.test.ts`) |
 | Prompt injection | Page and user text is fenced as untrusted data with a fixed rule in every system prompt; scores are clamped in code; output is schema-checked and size-capped | `lib/analysis/untrusted.ts`, `scanRow.ts` | implemented, tested |
@@ -32,19 +33,34 @@
 | Broken auth error redirect (`/error` did not exist) | `/api/auth/confirm` now redirects to `/auth-error`; site-wide `not-found.tsx` added | **fixed** |
 | Grants wider than needed (live): `GRANT ALL` to `anon`/`authenticated` on account, billing and server-only tables; legacy `questions`, `comments`, `video_jobs` still accept inserts from any signed-in user | Migration `20261203000000_least_privilege.sql`: revokes client write/TRUNCATE privileges and drops the three legacy INSERT policies. No data is deleted | **fixed** (applied by the owner on 2026-12-03) |
 
+## 2a. Phase 02 (Ari Agent) review
+
+| Risk | Control | Status |
+|---|---|---|
+| Model asked (or tricked by website text) to read another user's data | Tools take no user id; `UserScope` comes from the session; every query filters `user_id` and runs under RLS | **controlled**, tested (foreign scan id and conversation id → not found) |
+| Prompt injection through scan text (quoted website copy) | Tool results fenced as `<untrusted_tool_result>`, `UNTRUSTED_RULE` in the system prompt; tools are read-only, so injected text cannot cause writes | **controlled** (residual: the model may repeat injected text; links in replies are limited to AriClear pages) |
+| Model starts paid or external actions | No write tools; `propose_scan` returns a card only; the scan button calls `/api/analyze` (all plan limits and caps) | **controlled**, tested |
+| Cost abuse | Per-minute and per-day message caps by plan; at most `AI_AGENT_MAX_STEPS` model calls per message; output cap and timeout per call; conversation size cap (200 rows) | **controlled** (O2 applies: memory fallback if both stores fail) |
+| Raw errors to the browser | Model, database and tool errors map to fixed messages; logs carry codes only (no ids, no content) | **controlled**, tested |
+| Conversation tampering | `agent_*` tables: SELECT own only for clients; writes only by the server with the session's user id; rename and delete check ownership | **controlled** once migration `20261204000000` is applied |
+| Stored chat content | Conversations may contain business details the user types; kept until the user deletes them (or the account is deleted, by cascade) | **open:** retention policy to decide (O12) |
+
 ## 3. Open findings
 
 | # | Finding | Severity | Plan |
 |---|---|---|---|
-| O2 | Rate limits fall back to a per-instance memory counter if both Upstash and Supabase fail | Low–medium | Phase 02: fail closed for AI endpoints |
-| O3 | Sign-up reveals whether an email is registered (409); minimum password length is 6 | Low | Phase 02: neutral sign-up reply; raise minimum to 8 in Supabase Auth settings and in code together |
-| O4 | DNS-rebinding window in `safeFetch` (resolve, then fetch resolves again) | Low | Phase 02: pin the resolved address (custom dispatcher) |
+| O2 | Rate limits fall back to a per-instance memory counter if both Upstash and Supabase fail | Low–medium | Phase 03: fail closed for AI endpoints (scans, brand, Ari Agent) |
+| O3 | Sign-up reveals whether an email is registered (409); minimum password length is 6 | Low | Phase 03: neutral sign-up reply; raise minimum to 8 in Supabase Auth settings and in code together |
+| O4 | DNS-rebinding window in `safeFetch` (resolve, then fetch resolves again) | Low | Phase 03: pin the resolved address (custom dispatcher) |
 | O5 | `EMAIL_SIGNING_SECRET` falls back to `CRON_SECRET` | Low | Set a separate `EMAIL_SIGNING_SECRET` in Vercel before email goes live |
-| O6 | No security headers (CSP, HSTS, `frame-ancestors`, `X-Content-Type-Options`) | Low–medium | Phase 02: add in `next.config.ts` (CSP must allow GA and Stripe) |
-| O7 | GA loads without a consent banner (EU visitors) | Medium (privacy/legal) | Phase 02: Consent Mode v2 plus a banner |
+| O6 | No security headers (CSP, HSTS, `frame-ancestors`, `X-Content-Type-Options`) | Low–medium | Phase 03: add in `next.config.ts` (CSP must allow GA and Stripe) |
+| O7 | GA loads without a consent banner (EU visitors) | Medium (privacy/legal) | Phase 03: Consent Mode v2 plus a banner |
 | O8 | History trend chart is gated in the UI only; the data is the user's own scans | Low (revenue, not data) | Accepted; revisit with the visibility product |
 | O9 | Brand alignment (Claude Haiku) is open to free accounts (20/day) | Low (cost ≈ $0.002/check) | Product decision |
-| O10 | No error tracking or alerting | Medium (operations) | Phase 02 |
+| O10 | No error tracking or alerting | Medium (operations) | Phase 03 |
+| O11 | Ari Agent migration `20261204000000_ari_agent.sql` not applied; `/agent` answers "not available" until it is | — (availability) | Owner applies it, then runs its verification queries |
+| O12 | No retention period for Ari conversations; the privacy page does not mention them yet | Low–medium (privacy) | Owner decides a period; update the privacy page (Anthropic is already listed as a provider) |
+| O13 | Ari Agent was not exercised against the live Claude API in Phase 02 (tests stub the API) | Low | One short live check before launch |
 
 ## 4. Credentials to revoke (owner action)
 

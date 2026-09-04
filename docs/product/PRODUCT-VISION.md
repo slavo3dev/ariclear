@@ -1,6 +1,8 @@
 # Product vision: AriClear 2.0
 
-**Owner:** Prototype.NEXT LLC · **Status:** direction agreed, product **not built** (Phase 01 = foundation only).
+**Owner:** Prototype.NEXT LLC · **Status:** direction agreed. Phase 01 = foundation; Phase 02 = Ari Agent foundation (beta). AI Visibility is **not built**.
+
+Official positioning (Phase 02 addendum): three independent pillars, **Human Understanding**, **AI Understanding** and **AI Visibility**, reached through two interaction models, the **dashboard** and **Ari Agent**. Details: [PRODUCT-PILLARS.md](PRODUCT-PILLARS.md), [ARI-AGENT.md](ARI-AGENT.md).
 
 ## Today (implemented)
 
@@ -11,16 +13,25 @@ AriClear audits a single homepage. It asks whether a first-time visitor can tell
 
 See [CURRENT-ARCHITECTURE.md](../architecture/CURRENT-ARCHITECTURE.md).
 
+- **Ari Agent (beta, Phase 02):** a chat at `/agent` that explains saved scans, compares them, prioritises fixes, helps rewrite copy and can propose a new scan. It goes live once its migration is applied.
+
 **What it does not do today:** it never checks what AI assistants actually say. The "AI-SEO" score is a model's opinion of the page text.
 
 ## Where we are going (PROPOSED)
 
-**An AI Visibility platform for local businesses.** It answers one question for a plumber in Austin, a dentist in Leeds or a restaurant group: *"When people ask ChatGPT, Perplexity, Gemini or Google's AI for a business like mine near them, am I mentioned, am I cited, and who is mentioned instead?"*
+**Three pillars, two ways in:**
+- **Human Understanding:** do potential customers understand the business? Core today; keep improving it.
+- **AI Understanding:** can AI systems read and classify it correctly? Core today; keep improving it.
+- **AI Visibility:** do web-grounded AI search engines discover, mention, cite and recommend it? New; this is the next capability.
+
+Visibility tracking is **added to** the understanding pillars; it does not replace them. The general website analysis stays available to every website. Every capability is reachable from both the dashboard and Ari Agent, with the same permissions, limits and data.
+
+**The AI Visibility pillar, focused on local businesses.** It answers one question for a plumber in Austin, a dentist in Leeds or a restaurant group: *"When people ask ChatGPT, Perplexity, Gemini or Google's AI for a business like mine near them, am I mentioned, am I cited, and who is mentioned instead?"*
 
 ### Core jobs for the customer
 1. **See** their visibility across AI engines for the questions their customers ask, by location.
 2. **Understand** why competitors appear and they don't: citations, reviews, listings, website clarity, structured data.
-3. **Fix** it with concrete, prioritised actions. The existing website analysis, technical checks and rewrite tester become part of this "fix" layer.
+3. **Fix** it with concrete, prioritised actions. The Human and AI Understanding analysis, technical checks and rewrite tester are the "fix" layer, and Ari Agent turns them into a plan.
 4. **Track** progress weekly and get alerts when visibility changes.
 
 ### Target customers
@@ -28,7 +39,8 @@ See [CURRENT-ARCHITECTURE.md](../architecture/CURRENT-ARCHITECTURE.md).
 - **Secondary:** agencies managing many local clients, an evolution of the Legion plan.
 
 ### What stays from AriClear 1.x
-- Website clarity and AI-readability analysis, as a "website" signal.
+- Human Understanding and AI Understanding analysis, as core pillars (not a side signal).
+- The direct URL scan on `/scan` and the traditional dashboard.
 - Technical AI-crawler checks (robots, llms.txt, JSON-LD), extended to `LocalBusiness` fields.
 - Rewrite tester, PDF reports, score history, weekly re-scans.
 - Accounts, plan enforcement, Stripe, security foundations.

@@ -33,6 +33,7 @@ const APP_TABS = [
 	{ href: '/dashboard', label: 'Dashboard' },
 	{ href: '/history', label: 'History' },
 	{ href: '/brand-awareness', label: 'Brand' },
+	{ href: '/agent', label: 'Ask Ari' },
 ] as const;
 
 function usageColor(used: number, limit: number) {

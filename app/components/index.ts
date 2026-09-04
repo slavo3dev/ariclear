@@ -7,3 +7,4 @@ export * from './providers';
 export * from './Auth';
 export * from './DemoScanSection';
 export * from './billing';
+export * from './agent';

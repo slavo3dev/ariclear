@@ -1,8 +1,8 @@
 # AriClear
 
-AriClear checks whether people and AI systems understand a website. It reads a homepage like a first-time visitor and like an AI indexer, runs technical checks for AI crawlers, and returns scores, specific fixes and rewritten copy. Paid plans add re-scans, score history, a rewrite tester, technical checks and PDF reports.
+AriClear checks whether people and AI systems understand a website. It reads a homepage like a first-time visitor and like an AI indexer, runs technical checks for AI crawlers, and returns scores, specific fixes and rewritten copy. Paid plans add re-scans, score history, a rewrite tester, technical checks and PDF reports. **Ari Agent** (beta, `/agent`) is a chat that explains saved scans, compares them, prioritises fixes and helps rewrite copy.
 
-**Direction:** AriClear is becoming an AI Visibility platform for local businesses (Prototype.NEXT LLC). That product is **not built yet**. See [docs/product/PRODUCT-VISION.md](docs/product/PRODUCT-VISION.md) and [docs/roadmap/ROADMAP.md](docs/roadmap/ROADMAP.md).
+**Direction:** three pillars: Human Understanding and AI Understanding (built), and AI Visibility for local businesses (**not built yet**). They are reached through the dashboard and Ari Agent (Prototype.NEXT LLC). See [PRODUCT-PILLARS.md](docs/product/PRODUCT-PILLARS.md). See [docs/product/PRODUCT-VISION.md](docs/product/PRODUCT-VISION.md) and [docs/roadmap/ROADMAP.md](docs/roadmap/ROADMAP.md).
 
 ## Stack
 
@@ -12,7 +12,7 @@ AriClear checks whether people and AI systems understand a website. It reads a h
 | Styling | Tailwind CSS 4 (tokens in `app/globals.css` `@theme`) |
 | Auth and database | Supabase (Postgres, RLS, SECURITY DEFINER functions) |
 | Payments | Stripe Checkout, one-time 6-month plans |
-| AI | OpenAI `gpt-4o-mini` (all scans), Anthropic Claude Opus 5.5 (Legion two-model scans), Claude Haiku 5.5 (brand alignment beta) |
+| AI | OpenAI `gpt-4o-mini` (all scans), Anthropic Claude Opus 5.5 (Legion two-model scans, Ari Agent), Claude Haiku 5.5 (brand alignment beta) |
 | Hosting | Vercel (one daily cron) |
 | Tests | Vitest; CI on GitHub Actions |
 
@@ -46,6 +46,7 @@ lib/entitlements*.ts plans and limits (pure + server)
 lib/security/        SSRF-safe fetch, rate limiting
 lib/billing/         Stripe
 lib/brand/           brand alignment (beta)
+lib/agent/           Ari Agent: services, tools, executor, model adapter, orchestrator, conversations
 lib/email/           score digest (no email provider connected yet)
 supabase/baseline/   snapshot of the live production schema (structure only)
 supabase/migrations/ schema changes (run by hand in the Supabase SQL Editor)
@@ -59,6 +60,7 @@ docs/                product, architecture, roadmap, phases, security, audit
 - [AGENTS.md](AGENTS.md): rules for AI coding agents and the definition of done
 - [Current architecture](docs/architecture/CURRENT-ARCHITECTURE.md) (implemented)
 - [Target architecture](docs/architecture/TARGET-ARCHITECTURE.md) (proposed)
+- [Ari Agent](docs/product/ARI-AGENT.md) and [its architecture](docs/architecture/AGENT-ARCHITECTURE.md)
 - [Security](docs/security/SECURITY.md)
 - [Roadmap](docs/roadmap/ROADMAP.md) and [phase reports](docs/phases/)
 - [Baseline audit, 2026-12-03](docs/audit/ARICLEAR-FULL-AUDIT.md)

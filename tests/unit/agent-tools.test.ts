@@ -1,0 +1,175 @@
+// Ari Agent tools: input validation, ownership, rate limits, safe errors,
+// and that propose_scan never starts a scan.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveEntitlements } from '@/lib/entitlements';
+import { fakeDb, scanRow } from '../helpers/fakeDb';
+import { newUserId } from '../helpers/supabase';
+
+let currentEnt = resolveEntitlements(null, []);
+vi.mock('@/lib/entitlements.server', () => ({
+	getEntitlements: vi.fn(async () => currentEnt),
+}));
+
+const { executeTool, toolResultText, MAX_TOOL_RESULT_CHARS, TOOL_CALLS_PER_MINUTE } = await import('@/lib/agent/executor');
+const { validateInput } = await import('@/lib/agent/schema');
+const { TOOLS, toHttpUrl } = await import('@/lib/agent/tools');
+
+const MINE = '11111111-1111-4111-8111-111111111111';
+const OLDER = '22222222-2222-4222-8222-222222222222';
+const THEIRS = '33333333-3333-4333-8333-333333333333';
+const FUTURE = '2099-01-01T00:00:00Z';
+
+let userId: string;
+function scope() {
+	const db = fakeDb({
+		scans: [
+			scanRow({ id: MINE, user_id: userId }),
+			scanRow({ id: OLDER, user_id: userId, created_at: '2026-10-01T10:00:00.000Z', overall_score: 40 }),
+			scanRow({ id: THEIRS, user_id: 'someone-else', created_at: '2026-12-01T10:00:00.000Z', domain: 'other.com' }),
+		],
+	});
+	return { userId, db: db as never };
+}
+
+beforeEach(() => {
+	userId = newUserId();
+	currentEnt = resolveEntitlements(null, []);
+});
+
+describe('validateInput', () => {
+	const schema = TOOLS.find((t) => t.name === 'get_scan_history')!.inputSchema;
+
+	it('accepts valid input and drops empty optional strings', () => {
+		expect(validateInput(schema, { domain: ' example.com ', limit: 5 })).toEqual({ ok: true, value: { domain: 'example.com', limit: 5 } });
+		expect(validateInput(schema, { domain: '' })).toEqual({ ok: true, value: {} });
+	});
+
+	it('rejects unknown fields, wrong types and out-of-range values', () => {
+		expect(validateInput(schema, { user_id: 'x' }).ok).toBe(false);
+		expect(validateInput(schema, { limit: '5' }).ok).toBe(false);
+		expect(validateInput(schema, { limit: 2.5 }).ok).toBe(false);
+		expect(validateInput(schema, { limit: 500 }).ok).toBe(false);
+		expect(validateInput(schema, null).ok).toBe(false);
+		expect(validateInput(schema, []).ok).toBe(false);
+	});
+
+	it('checks required fields and the uuid format', () => {
+		const propose = TOOLS.find((t) => t.name === 'propose_scan')!.inputSchema;
+		expect(validateInput(propose, { url: 'example.com' }).ok).toBe(false);
+		const human = TOOLS.find((t) => t.name === 'get_human_understanding')!.inputSchema;
+		expect(validateInput(human, { scan_id: 'not-a-uuid' }).ok).toBe(false);
+		expect(validateInput(human, { scan_id: MINE }).ok).toBe(true);
+	});
+
+	it('every tool schema is closed (no extra fields)', () => {
+		for (const t of TOOLS) {
+			expect(t.inputSchema.additionalProperties).toBe(false);
+			expect(t.inputSchema.type).toBe('object');
+		}
+	});
+});
+
+describe('executeTool', () => {
+	it('refuses unknown tools and invalid input without running anything', async () => {
+		expect(await executeTool(scope(), 'delete_everything', {})).toEqual({ ok: false, error: 'Unknown tool "delete_everything".' });
+		const bad = await executeTool(scope(), 'get_recommendations', { scan_id: 42 });
+		expect(bad.ok).toBe(false);
+	});
+
+	it('returns the newest scan of the user, with a summary card', async () => {
+		const r = await executeTool(scope(), 'get_latest_scan', {});
+		expect(r.ok).toBe(true);
+		if (!r.ok) return;
+		expect((r.data as { scanId: string }).scanId).toBe(MINE);
+		expect(r.cards?.[0]).toMatchObject({ kind: 'scan_summary', scanId: MINE, overall: 58, human: 52, ai: 64 });
+	});
+
+	it('never returns another user’s scan, even by id', async () => {
+		const r = await executeTool(scope(), 'get_human_understanding', { scan_id: THEIRS });
+		expect(r).toEqual({ ok: false, error: 'No scan with that id in this account.' });
+		const ai = await executeTool(scope(), 'get_ai_understanding', { scan_id: THEIRS });
+		expect(ai.ok).toBe(false);
+		const history = await executeTool(scope(), 'get_scan_history', {});
+		expect(history.ok && (history.data as { scans: Array<{ scanId: string }> }).scans.map((s) => s.scanId)).toEqual([MINE, OLDER]);
+	});
+
+	it('reads human and AI understanding from the saved scan', async () => {
+		const h = await executeTool(scope(), 'get_human_understanding', {});
+		expect(h.ok && h.data).toMatchObject({
+			scanId: MINE,
+			humanScore: 52,
+			visitorConfusions: ['Which areas do you serve?'],
+			topIssues: [{ issue: 'No service area', markedDone: true }],
+		});
+		const a = await executeTool(scope(), 'get_ai_understanding', { scan_id: OLDER });
+		expect(a.ok && a.data).toMatchObject({ scanId: OLDER, aiScore: 64, structuredDataSuggestions: ['Add LocalBusiness JSON-LD'] });
+	});
+
+	it('returns the saved action plan as a card', async () => {
+		const r = await executeTool(scope(), 'get_recommendations', {});
+		expect(r.ok && r.cards?.[0]).toMatchObject({ kind: 'recommendations', steps: [{ title: 'Add service areas', impact: 'high' }] });
+	});
+
+	it('says there is no scan instead of inventing one', async () => {
+		const empty = { userId, db: fakeDb({ scans: [] }) as never };
+		expect(await executeTool(empty, 'get_latest_scan', {})).toMatchObject({ ok: true, data: { found: false } });
+		expect(await executeTool(empty, 'get_recommendations', {})).toMatchObject({ ok: false });
+	});
+
+	it('turns database failures into a safe message', async () => {
+		const broken = { userId, db: fakeDb({}, { failTables: ['scans'] }) as never };
+		const r = await executeTool(broken, 'get_scan_history', {});
+		expect(r).toEqual({ ok: false, error: 'Could not load your scans right now.' });
+	});
+
+	it('rate-limits tool calls per user', async () => {
+		const s = scope();
+		for (let i = 0; i < TOOL_CALLS_PER_MINUTE; i++) {
+			expect((await executeTool(s, 'get_scan_history', {})).ok).toBe(true);
+		}
+		expect(await executeTool(s, 'get_scan_history', {})).toEqual({ ok: false, error: 'Too many tool calls. Wait a minute.' });
+	});
+});
+
+describe('propose_scan', () => {
+	it('only proposes: no network call, scanStarted false, a card with a button', async () => {
+		const fetchSpy = vi.fn();
+		vi.stubGlobal('fetch', fetchSpy);
+		currentEnt = resolveEntitlements(
+			{ tier: 'pro', websites_limit: null, plan_expires_at: FUTURE, is_comp: false, scans_used_total: 3 },
+			['example.com'],
+		);
+		const r = await executeTool(scope(), 'propose_scan', { url: 'example.com', reason: 'Your last scan is old.' });
+		expect(fetchSpy).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
+		expect(r.ok && r.data).toMatchObject({ proposed: true, scanStarted: false, allowedByPlan: true });
+		expect(r.ok && r.cards?.[0]).toMatchObject({ kind: 'scan_proposal', url: 'https://example.com/', domain: 'example.com', allowed: true });
+	});
+
+	it('marks the proposal not allowed when the free scan is used', async () => {
+		currentEnt = resolveEntitlements(
+			{ tier: 'free', websites_limit: null, plan_expires_at: null, is_comp: false, scans_used_total: 1 },
+			['example.com'],
+		);
+		const r = await executeTool(scope(), 'propose_scan', { url: 'https://example.com', reason: 'Check again' });
+		expect(r.ok && r.cards?.[0]).toMatchObject({ allowed: false });
+		expect(r.ok && (r.cards?.[0] as { note: string }).note).toMatch(/free scan/);
+	});
+
+	it('rejects non-web addresses', async () => {
+		const r = await executeTool(scope(), 'propose_scan', { url: 'javascript:alert(1)', reason: 'x y z' });
+		expect(r).toEqual({ ok: false, error: 'That is not a valid website address.' });
+		expect(toHttpUrl('ftp://example.com')).toBeNull();
+		expect(toHttpUrl('https://user:pw@example.com')).toBeNull();
+		expect(toHttpUrl('localhost')).toBeNull();
+	});
+});
+
+describe('toolResultText', () => {
+	it('caps the size of what the model receives', () => {
+		const text = toolResultText({ ok: true, data: { big: 'x'.repeat(MAX_TOOL_RESULT_CHARS * 2) } });
+		expect(text.length).toBeLessThan(MAX_TOOL_RESULT_CHARS + 20);
+		expect(text.endsWith('[truncated]')).toBe(true);
+		expect(toolResultText({ ok: false, error: 'nope' })).toBe('{"error":"nope"}');
+	});
+});

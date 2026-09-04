@@ -4,7 +4,7 @@
 |---|---|
 | Baseline | Audit of 2026-12-03 at commit `f64a758` ([docs/audit](../audit/ARICLEAR-FULL-AUDIT.md)) |
 | Branch | `phase-01-foundation` (created from `main` at `f64a758`) |
-| State | **All changes uncommitted, for the owner's review.** Nothing pushed, merged or deployed |
+| State | Reviewed and merged to `main` by the owner (PR #11, `b48a2b1`) |
 | Checks | lint 0 errors / 0 warnings · typecheck 0 errors · **90/90 tests** · production build OK, both locally and in a clean copy without `.env` (CI conditions) |
 
 ---

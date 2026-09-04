@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Navbar, SiteFooter, useAuth } from '@ariclear/components';
+import { AskAriButton, Navbar, SiteFooter, useAuth } from '@ariclear/components';
 import { getTierLabel } from '@/lib/plans';
 import { loadLastBrandCheck, type LastBrandCheck } from '@/lib/brand/lastCheck';
 import { PLATFORMS } from '@/lib/brand/alignment';
@@ -156,6 +156,8 @@ export default function DashboardPage() {
 							How visitors and AI read your sites, and what to fix next.
 						</p>
 					</div>
+					<div className='flex flex-wrap items-center gap-2'>
+					{sites.length > 0 && <AskAriButton />}
 					{sites.length > 0 && sub?.canAddSite && (
 						<Link
 							href='/scan'
@@ -163,6 +165,7 @@ export default function DashboardPage() {
 							＋ Add a website
 						</Link>
 					)}
+					</div>
 				</div>
 
 				{loadError && (

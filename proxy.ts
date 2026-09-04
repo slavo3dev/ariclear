@@ -92,11 +92,13 @@ export const config = {
 		'/history/:path*',
 		'/brand-awareness',
 		'/scan/:id+',
+		'/agent/:path*',
 		// Account and paid APIs (the Stripe webhook is deliberately absent)
 		'/api/analyze',
 		'/api/scans/:path*',
 		'/api/subscription',
 		'/api/billing/checkout',
 		'/api/brand-awareness/:path*',
+		'/api/agent/:path*',
 	],
 };

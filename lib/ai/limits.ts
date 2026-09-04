@@ -30,6 +30,16 @@ export type AiLimits = {
 	twoModelScansPerDay: number;
 	/** Brand alignment checks per user per 24 h. */
 	brandChecksPerDay: number;
+	/** Ari Agent messages per user per 24 h on a free (or expired) account. */
+	agentMessagesPerDayFree: number;
+	/** Ari Agent messages per user per 24 h on a paid plan. */
+	agentMessagesPerDayPaid: number;
+	/** Request timeout (ms) for one Ari Agent model call. */
+	agentTimeoutMs: number;
+	/** Output cap for one Ari Agent model call (thinking counts toward it). */
+	agentMaxOutputTokens: number;
+	/** Model calls per user message (each tool round is one more call). */
+	agentMaxSteps: number;
 };
 
 export function aiLimits(): AiLimits {
@@ -41,6 +51,11 @@ export function aiLimits(): AiLimits {
 		scansPerDay: intEnv('AI_SCANS_PER_DAY', 50, 1, 10_000),
 		twoModelScansPerDay: intEnv('AI_TWO_MODEL_SCANS_PER_DAY', 30, 0, 1_000),
 		brandChecksPerDay: intEnv('AI_BRAND_CHECKS_PER_DAY', 20, 1, 1_000),
+		agentMessagesPerDayFree: intEnv('AI_AGENT_MESSAGES_PER_DAY_FREE', 15, 0, 1_000),
+		agentMessagesPerDayPaid: intEnv('AI_AGENT_MESSAGES_PER_DAY_PAID', 100, 1, 5_000),
+		agentTimeoutMs: intEnv('AI_AGENT_TIMEOUT_MS', 90_000, 10_000, 240_000),
+		agentMaxOutputTokens: intEnv('AI_AGENT_MAX_OUTPUT_TOKENS', 8_000, 1_000, 32_000),
+		agentMaxSteps: intEnv('AI_AGENT_MAX_STEPS', 6, 1, 12),
 	};
 }
 

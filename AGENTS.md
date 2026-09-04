@@ -9,6 +9,8 @@ Read this file before changing anything. Humans are welcome to follow it too.
 | What the product is and where it is going | `docs/product/PRODUCT-VISION.md` |
 | How the code works **today** (implemented) | `docs/architecture/CURRENT-ARCHITECTURE.md` |
 | The planned design (**proposed, not built**) | `docs/architecture/TARGET-ARCHITECTURE.md` |
+| The three product pillars | `docs/product/PRODUCT-PILLARS.md` |
+| Ari Agent: product and architecture | `docs/product/ARI-AGENT.md`, `docs/architecture/AGENT-ARCHITECTURE.md` |
 | What phase we are in and what comes next | `docs/roadmap/ROADMAP.md`, `docs/phases/` |
 | Security model, open findings, credentials to revoke | `docs/security/SECURITY.md` |
 | The baseline audit (2026-12-03, commit `f64a758`) | `docs/audit/ARICLEAR-FULL-AUDIT.md` |
@@ -42,7 +44,16 @@ CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and build on every pu
 9. **Entitlements:** plan checks are enforced on the server (`lib/entitlements.ts` + `lib/entitlements.server.ts`). UI checks are only for display.
 10. **Scores:** score maths and score colours come from `lib/score.ts`. Do not add new thresholds in components.
 11. **Dependencies:** no new dependency without a stated reason in the PR/report.
-12. **Labels in docs:** mark anything not built as **PROPOSED**. Never describe planned features as existing.
+12. **Labels in docs:** mark anything not built as **PROPOSED** (or PLANNED), and beta features as EXPERIMENTAL/beta. Never describe planned features as existing.
+13. **Pillars:** Human Understanding and AI Understanding are core. Never remove or replace them with AI Visibility work, and never show a visibility number that was not measured.
+14. **Ari Agent tools** (`lib/agent/tools.ts`):
+    - every tool calls an application service in `lib/agent/services/` (no duplicated analysis logic);
+    - every tool takes a closed input schema and reads through `UserScope`;
+    - every tool runs through `executeTool` (validation, rate limit, timeout, safe errors).
+    - Never add a tool for a capability that is not built.
+    - Any tool that writes, spends money, reaches outside, deletes or commits to something recurring must require explicit user approval in the UI (like `propose_scan`) and the same server-side checks as the existing route.
+    - Keep the agent system prompt fixed: per-turn data goes in the user message (`contextBlock`).
+    - The message history is append-only. Never edit or trim saved assistant content.
 
 ## 4. Definition of done (every task, every phase)
 

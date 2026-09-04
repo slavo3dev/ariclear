@@ -1,6 +1,8 @@
 # Target architecture (PROPOSED: NOT IMPLEMENTED)
 
-> **Everything in this document is a proposal.** None of it exists in the code yet. What exists today is in [CURRENT-ARCHITECTURE.md](CURRENT-ARCHITECTURE.md). Decisions marked **OPEN** need the owner's approval before Phase 02 work starts.
+> **Everything in this document is a proposal** unless a line says IMPLEMENTED. What exists today is in [CURRENT-ARCHITECTURE.md](CURRENT-ARCHITECTURE.md). The Ari Agent layer (Phase 02) is IMPLEMENTED (beta) and described in [AGENT-ARCHITECTURE.md](AGENT-ARCHITECTURE.md). Decisions marked **OPEN** need the owner's approval before the AI Visibility work (Phase 04) starts.
+
+**Product frame (Phase 02 addendum):** three pillars (Human Understanding, AI Understanding, AI Visibility) and two interaction models (dashboard, Ari Agent) over **one service layer**. AI Visibility is added next to the understanding pillars; it never replaces them. See [PRODUCT-PILLARS.md](../product/PRODUCT-PILLARS.md).
 
 ## 1. Principles
 
@@ -9,13 +11,14 @@
 - **Measure, don't guess.** Visibility numbers come from real answers returned by AI search engines, stored with their sources, not from one model's opinion of a page.
 - **Long work runs in background jobs**, not inside an HTTP request.
 - **Every engine call is metered:** timeouts, caps, a cost per run and a monthly budget per account.
+- **One service layer, two interfaces.** Every capability is an application service with an authorization scope (`UserScope`) first. The dashboard routes and Ari Agent's tools both call it; an authenticated MCP server can expose the same tools later (AGENT-ARCHITECTURE §7).
 
 ## 2. Proposed components
 
 ```
                  ┌───────────────────────── Next.js app (Vercel) ─────────────────────────┐
  Browser ───────►│ pages: onboarding (business + locations + competitors), visibility      │
-                 │        dashboard, reports, settings, billing                           │
+                 │        dashboard, reports, settings, billing, /agent (Ari, IMPLEMENTED)│
                  │ api:   CRUD for businesses/locations/prompts; run status; reports      │
                  │        └──► enqueue jobs                                               │
                  │ jobs:  visibility-run, website-scan, local-signals, alerts, digest     │
@@ -50,6 +53,15 @@
    - Which competitors appear?
    - What is the sentiment?
 4. **Aggregate** into weekly metrics, then compare with the previous run and raise alerts.
+
+### 2.1a Pillars as services
+| Pillar | Services | Status |
+|---|---|---|
+| Human Understanding | scan pipeline (`lib/analysis`), saved scans, `lib/agent/services/scans` (read) | IMPLEMENTED |
+| AI Understanding | scan pipeline, technical checks, saved scans | IMPLEMENTED; `LocalBusiness` checks PROPOSED |
+| AI Visibility | visibility runs, answer parser, metrics (2.1–2.2) | PROPOSED |
+
+When the visibility services exist, Ari Agent gets read tools for them (for example `get_visibility_summary` and `get_competitor_mentions`), and only then. Running a visibility measurement from chat will need explicit user approval and the account's budget check, like `propose_scan` today.
 
 ### 2.2 Data model sketch (new tables, additive only)
 - `businesses` (owner, name, website, category)
@@ -92,3 +104,8 @@ The criteria are retries, per-account concurrency limits, cost visibility and a 
 | D5 | GBP data source and its terms | Google Places API vs third-party listings data |
 | D6 | Answer retention period | Raw answers are large; metrics are small |
 | D7 | Email provider (needed for digests and alerts) | e.g. Resend |
+| D8 | MCP server: when, and which scopes first | Design in AGENT-ARCHITECTURE §7; not before Phase 04 |
+
+**Decided in Phase 02:**
+- Ari Agent uses Claude Opus 5.5, through the Messages API with our own loop (provider-independent adapters).
+- Ari Agent is open to all signed-in accounts with daily caps: 15 messages a day on free accounts, 100 on paid plans.

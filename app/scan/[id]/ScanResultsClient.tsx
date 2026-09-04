@@ -11,6 +11,7 @@ import { TechnicalChecks } from './TechnicalChecks';
 import { LockedFeature, PdfDownloadButton } from './PaidFeature';
 import type { Feature } from '@/lib/entitlements';
 import { scoreBadge } from '@/lib/score';
+import { AskAriPanel } from '@ariclear/components';
 
 export type ScanAccess = {
 	features: Record<Feature, boolean>;
@@ -198,6 +199,9 @@ export function ScanResultsClient({
 					</div>
 				</div>
 			</div>
+
+			{/* Ari Agent entry points for this report */}
+			<AskAriPanel scanId={scan.id} />
 
 			{/* Issues with fixes; ticks are saved */}
 			<IssuesChecklist
