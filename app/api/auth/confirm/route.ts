@@ -16,7 +16,7 @@ export async function GET(req: Request) {
 
 	if (!code) {
 		return NextResponse.redirect(
-			new URL('/error?reason=missing_code', req.url),
+			new URL('/auth-error?reason=missing_code', req.url),
 		);
 	}
 
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
 
 	if (error) {
 		return NextResponse.redirect(
-			new URL('/error?reason=invalid_code', req.url),
+			new URL('/auth-error?reason=invalid_code', req.url),
 		);
 	}
 

@@ -10,6 +10,7 @@ import { IssuesChecklist } from './IssuesChecklist';
 import { TechnicalChecks } from './TechnicalChecks';
 import { LockedFeature, PdfDownloadButton } from './PaidFeature';
 import type { Feature } from '@/lib/entitlements';
+import { scoreBadge } from '@/lib/score';
 
 export type ScanAccess = {
 	features: Record<Feature, boolean>;
@@ -17,14 +18,6 @@ export type ScanAccess = {
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function scoreBadge(score: number) {
-	if (score >= 75)
-		return { label: 'Strong', classes: 'bg-green-100 text-green-700' };
-	if (score >= 50)
-		return { label: 'Average', classes: 'bg-amber-100 text-amber-700' };
-	return { label: 'Needs work', classes: 'bg-red-100 text-red-700' };
-}
 
 function impactColor(impact: ActionStep['impact']) {
 	return impact === 'high'

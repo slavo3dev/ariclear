@@ -13,6 +13,7 @@ import { getTierLabel } from '@/lib/plans';
 import { loadLastBrandCheck, type LastBrandCheck } from '@/lib/brand/lastCheck';
 import { PLATFORMS } from '@/lib/brand/alignment';
 import { createLogger, errorCode } from '@/lib/logger';
+import { scoreText } from '@/lib/score';
 
 const log = createLogger('dashboard');
 
@@ -62,12 +63,6 @@ function bySite(scans: Scan[]): Site[] {
 			return { domain, latest: sorted[0], previous: sorted[1] ?? null, scanCount: sorted.length };
 		})
 		.sort((a, b) => b.latest.created_at.localeCompare(a.latest.created_at));
-}
-
-function scoreTone(score: number) {
-	if (score >= 70) return 'text-green-700';
-	if (score >= 40) return 'text-amber-700';
-	return 'text-red-700';
 }
 
 function formatDate(iso: string) {
@@ -313,7 +308,7 @@ function SiteCard({ site, canRescan }: { site: Site; canRescan: boolean }) {
 					</p>
 				</div>
 				<div className='text-right'>
-					<p className={`text-3xl font-bold leading-none ${scoreTone(latest.overall_score)}`}>
+					<p className={`text-3xl font-bold leading-none ${scoreText(latest.overall_score)}`}>
 						{latest.overall_score}
 					</p>
 					{delta !== null && (
@@ -336,7 +331,7 @@ function SiteCard({ site, canRescan }: { site: Site; canRescan: boolean }) {
 				].map((m) => (
 					<div key={m.label} className='rounded-xl bg-cream-50 py-2'>
 						<p className='text-[10px] font-semibold uppercase tracking-wide text-choco-500'>{m.label}</p>
-						<p className={`text-sm font-semibold ${m.value == null ? 'text-choco-400' : scoreTone(m.value)}`}>
+						<p className={`text-sm font-semibold ${m.value == null ? 'text-choco-400' : scoreText(m.value)}`}>
 							{m.value ?? '—'}
 						</p>
 					</div>
@@ -408,7 +403,7 @@ function BrandCard({ firstSiteUrl }: { firstSiteUrl?: string }) {
 			{last ? (
 				<div className='flex flex-wrap items-center gap-5 rounded-3xl border border-choco-100 bg-white p-5 shadow-soft'>
 					<div className='text-center'>
-						<p className={`text-4xl font-bold leading-none ${scoreTone(last.result.alignmentScore)}`}>
+						<p className={`text-4xl font-bold leading-none ${scoreText(last.result.alignmentScore)}`}>
 							{last.result.alignmentScore}
 						</p>
 						<p className='mt-1 text-[11px] text-choco-500'>alignment</p>
@@ -421,7 +416,7 @@ function BrandCard({ firstSiteUrl }: { firstSiteUrl?: string }) {
 									key={p.platform}
 									className='rounded-full bg-cream-50 px-2 py-0.5 text-xs text-choco-700'>
 									{PLATFORMS.find((d) => d.key === p.platform)?.label}{' '}
-									<span className={`font-semibold ${p.status === 'checked' ? scoreTone(p.score) : 'text-choco-400'}`}>
+									<span className={`font-semibold ${p.status === 'checked' ? scoreText(p.score) : 'text-choco-400'}`}>
 										{p.status === 'checked' ? p.score : '—'}
 									</span>
 								</span>

@@ -1,287 +1,72 @@
-# [AriClear]("https://www.ariclear.com")
+# AriClear
 
-## Overview
+AriClear checks whether people and AI systems understand a website. It reads a homepage like a first-time visitor and like an AI indexer, runs technical checks for AI crawlers, and returns scores, specific fixes and rewritten copy. Paid plans add re-scans, score history, a rewrite tester, technical checks and PDF reports.
 
-AriClear is a **Next.js 16** web application built as a monorepo. It analyzes websites for human clarity and AI-SEO (GEO) visibility, giving founders and agencies a combined score with specific, actionable feedback.
+**Direction:** AriClear is becoming an AI Visibility platform for local businesses (Prototype.NEXT LLC). That product is **not built yet**. See [docs/product/PRODUCT-VISION.md](docs/product/PRODUCT-VISION.md) and [docs/roadmap/ROADMAP.md](docs/roadmap/ROADMAP.md).
 
-## Tech Stack
+## Stack
 
-| Layer           | Technology                |
-| --------------- | ------------------------- |
-| Framework       | Next.js 16 (App Router)   |
-| Language        | TypeScript                |
-| Styling         | Tailwind CSS              |
-| Auth & Database | Supabase                  |
-| Payments        | Stripe                    |
-| Deployment      | Vercel                    |
-| Package manager | pnpm (workspace monorepo) |
+| Layer | Technology |
+|---|---|
+| Framework | Next.js 16 (App Router; `proxy.ts` is the middleware), React 19, TypeScript |
+| Styling | Tailwind CSS 4 (tokens in `app/globals.css` `@theme`) |
+| Auth and database | Supabase (Postgres, RLS, SECURITY DEFINER functions) |
+| Payments | Stripe Checkout, one-time 6-month plans |
+| AI | OpenAI `gpt-4o-mini` (all scans), Anthropic Claude Opus 5.5 (Legion two-model scans), Claude Haiku 5.5 (brand alignment beta) |
+| Hosting | Vercel (one daily cron) |
+| Tests | Vitest; CI on GitHub Actions |
 
-## Monorepo Structure
+It is a single Next.js app (not a monorepo). `@ariclear/components` is a path alias for `app/components`.
 
-```
-ariclear/
-├── apps/
-│   └── web/                        # Main Next.js application
-│       ├── src/
-│       │   ├── app/                # App Router pages & API routes
-│       │   │   ├── api/
-│       │   │   │   ├── analyze/    # Core scan logic
-│       │   │   │   ├── scans/      # Scan CRUD (+ /[id] route)
-│       │   │   │   └── subscription/
-│       │   │   ├── scan/           # Scan page
-│       │   │   ├── history/        # Scan history page
-│       │   │   └── pricing/        # Pricing page
-│       │   └── lib/
-│       │       └── supabase/
-│       │           ├── client.ts   # Browser Supabase client
-│       │           └── auth/
-│       │               └── server.ts  # Server-side Supabase client
-│       └── package.json
-│
-└── packages/
-    ├── components/                 # Shared UI components (@ariclear/components)
-    │   ├── Navbar
-    │   ├── SiteFooter
-    │   ├── Button
-    │   ├── AuthModal
-    │   ├── ScanResultsEnhanced
-    │   └── ...
-    └── lib/                        # Shared utilities (@ariclear/lib)
-        └── supabase/
-            └── auth/
-                └── server.ts
-```
-
-## Getting Started
-
-### Prerequisites
-
-- Node.js 18+
-- pnpm 8+ (`npm install -g pnpm`)
-- Supabase project
-- Stripe account (for payments)
-
-### Installation
+## Getting started
 
 ```bash
-# Clone the repo
-git clone https://github.com/your-org/ariclear.git
-cd ariclear
-
-# Install dependencies
 pnpm install
+cp .env.example .env.local   # fill in the values; every variable is documented there
+pnpm dev                     # http://localhost:3000
 ```
 
-### Environment Variables
-
-Create a `.env.local` file inside `apps/web/`:
-
-```env
-# Supabase
-NEXT_PUBLIC_SUPABASE_ARI_CLEAR_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ARI_CLEAR_ANON_KEY=your_supabase_anon_key
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
-
-# Stripe
-STRIPE_SECRET_KEY=sk_...
-STRIPE_WEBHOOK_SECRET=whsec_...
-NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_...
-
-# Anthropic (AI analysis)
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-### Running Locally
+Checks (all must pass before a change is done):
 
 ```bash
-# From the repo root
-pnpm dev
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
-App will be available at `http://localhost:3000`.
-
-## Key Architectural Decisions
-
-### Next.js 16 — params handling
-
-In Next.js 16, route params are **synchronous** (they reverted the async change from v15). Always access them directly:
-
-```typescript
-// ✅ Correct — Next.js 16
-export async function GET(
-	request: NextRequest,
-	{ params }: { params: { id: string } },
-) {
-	const { id } = params; // direct access, no await needed
-}
-```
-
-### Supabase clients — two separate instances
-
-There are two Supabase clients in the codebase. Use the right one for the right context:
-
-```typescript
-// Browser / client components
-import { supabaseAriClear } from '@/lib/supabase/client';
-
-// Server / API routes
-import { supabaseAriClearServer } from '@ariclear/lib/supabase/auth/server';
-const supabase = await supabaseAriClearServer();
-```
-
-Never use the browser client inside API routes — it won't have the correct auth session on the server.
-
-### Auth pattern
-
-Authentication is checked at the API layer using `supabase.auth.getUser()`. Every protected API route follows this pattern:
-
-```typescript
-const {
-	data: { user },
-	error: authError,
-} = await supabase.auth.getUser();
-
-if (authError || !user) {
-	return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-}
-```
-
-## Database (Supabase)
-
-### Core Tables
-
-**`scans`**
-
-| Column          | Type        | Notes                           |
-| --------------- | ----------- | ------------------------------- |
-| `id`            | uuid        | Primary key                     |
-| `user_id`       | uuid        | Foreign key → auth.users        |
-| `url`           | text        | Scanned website URL             |
-| `overall_score` | int         | Combined clarity + AI-SEO score |
-| `human_score`   | int         | 5-second clarity score          |
-| `ai_seo_score`  | int         | GEO / AI visibility score       |
-| `result`        | jsonb       | Full analysis payload           |
-| `created_at`    | timestamptz | Auto-set                        |
-
-**Row Level Security (RLS)** is enabled — users can only read and write their own scans.
-
-## API Routes
-
-| Method | Route               | Description                          |
-| ------ | ------------------- | ------------------------------------ |
-| `POST` | `/api/analyze`      | Run a website scan                   |
-| `GET`  | `/api/scans`        | List all scans for current user      |
-| `POST` | `/api/scans`        | Save a completed scan                |
-| `GET`  | `/api/scans/[id]`   | Get a single scan by ID              |
-| `GET`  | `/api/subscription` | Get current user's subscription info |
-
-## Subscription Tiers
-
-Tier gates are enforced via the `/api/subscription` endpoint and checked on the frontend. Current tiers:
-
-| Tier                   | Websites | Scans           | PDF Reports   |
-| ---------------------- | -------- | --------------- | ------------- |
-| Free                   | 1        | Limited / month | ✗             |
-| Starter (~$99/yr)      | 3        | Unlimited       | ✓             |
-| Agency (~$399–$699/yr) | Many     | Unlimited       | ✓ White-label |
-
-Tier badge colors are set in `Navbar` component based on the `tier` field returned from `/api/subscription`:
-
-```typescript
-// free → gray | trial → blue | starter → green
-// pro → purple | business → orange | agency → red
-```
-
----
-
-## Deployment
-
-The app is deployed on **Vercel** and auto-deploys from the main branch.
-
-### Vercel Setup
-
-- Set all environment variables from `.env.local` in the Vercel dashboard
-- Build command: `pnpm build`
-- Output directory: `.next` (auto-detected)
-
-### Stripe Webhook
-
-After deployment, register the webhook endpoint in the Stripe dashboard:
+## Layout
 
 ```
-https://yourdomain.com/api/webhooks/stripe
+app/                 pages and API routes (app/api/**/route.ts), UI in app/components/
+lib/analysis/        page fetch, extraction, prompts, scoring, technical checks, two-model merge
+lib/ai/limits.ts     AI timeouts, output caps and daily limits (env-configurable)
+lib/score.ts         score maths and score colours (one source of truth)
+lib/entitlements*.ts plans and limits (pure + server)
+lib/security/        SSRF-safe fetch, rate limiting
+lib/billing/         Stripe
+lib/brand/           brand alignment (beta)
+lib/email/           score digest (no email provider connected yet)
+supabase/baseline/   snapshot of the live production schema (structure only)
+supabase/migrations/ schema changes (run by hand in the Supabase SQL Editor)
+tests/               Vitest: tests/unit, tests/api
+scripts/eval/        score-stability eval (calls real AI APIs)
+docs/                product, architecture, roadmap, phases, security, audit
 ```
 
-Set `STRIPE_WEBHOOK_SECRET` to the signing secret Stripe provides.
+## Documentation
 
-## Shared Component Library (`@ariclear/components`)
+- [AGENTS.md](AGENTS.md): rules for AI coding agents and the definition of done
+- [Current architecture](docs/architecture/CURRENT-ARCHITECTURE.md) (implemented)
+- [Target architecture](docs/architecture/TARGET-ARCHITECTURE.md) (proposed)
+- [Security](docs/security/SECURITY.md)
+- [Roadmap](docs/roadmap/ROADMAP.md) and [phase reports](docs/phases/)
+- [Baseline audit, 2026-12-03](docs/audit/ARICLEAR-FULL-AUDIT.md)
 
-Components are shared across the monorepo via the `packages/components` package. Import like this:
+## Database
 
-```typescript
-import {
-	Navbar,
-	SiteFooter,
-	Button,
-	AuthModal,
-	ScanResultsEnhanced,
-	usePreorder,
-	useAuth,
-} from '@ariclear/components';
-```
+The production schema is captured in `supabase/baseline/20261203_live_public_schema.sql`. Migrations are written to `supabase/migrations/` and applied **by hand** in the Supabase SQL Editor after review. A migration's header says whether it is applied.
 
-When adding a new shared component, export it from `packages/components/index.ts`.
+## License
 
-## Scan Analysis Flow
-
-```
-User enters URL
-      ↓
-POST /api/analyze
-      ↓
-Fetch website HTML
-      ↓
-Send to Claude (Anthropic API)
-      ↓
-Returns structured JSON:
-  - human.clarityScore
-  - human.topIssues[]
-  - ai.aiSeoScore
-  - ai.missingKeywords[]
-  - copy.suggestedHeadline
-  - plan.nextSteps[]
-      ↓
-Display in ScanResultsEnhanced
-      ↓
-POST /api/scans (save to Supabase)
-```
-
-Target scan time: **under 10 seconds**.
-
-## Common Issues & Fixes
-
-**`params.id` is `undefined` in API route**
-You're likely on Next.js 16 but using the async params pattern from v15. Access `params.id` directly without `await`.
-
-**Supabase returns 401 in API routes**
-Make sure you're using `supabaseAriClearServer()` (not the browser client) in all `app/api/` routes.
-
-**Scan not found after save**
-Check that `user_id` in the `scans` table matches the logged-in user's ID. RLS will silently block mismatched IDs.
-
-**Stripe webhook 400 error**
-The raw request body must not be parsed before signature verification. Ensure you're using `request.text()` (not `request.json()`) in the webhook handler.
-
-## Scripts
-
-```bash
-pnpm dev          # Start local dev server
-pnpm build        # Production build
-pnpm lint         # Run ESLint
-pnpm type-check   # Run TypeScript checks
-```
-
-## Part of Prototype.NEXT
-
-[www.prototypenext.com]("https://www.prototypenext.com")
-[slavo.io]("https://www.slavo.io")
+Proprietary. © Prototype.NEXT LLC.

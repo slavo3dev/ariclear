@@ -1,5 +1,9 @@
 -- 20261116000000_server_save_and_rate_limits.sql
 --
+-- STATUS: APPLIED in production (verified 2026-12-03 against the live schema,
+-- supabase/baseline/20261203_live_public_schema.sql). The "NOT APPLIED" note
+-- below is historical. Applied by hand in the SQL Editor, so the Supabase
+-- migration history table does not list it.
 -- Phase 2, part A. NOT APPLIED. Additive only: safe to run while the Phase 1
 -- code is still live. Run it BEFORE deploying the Phase 2 code.
 -- Part B (20261116000100_lock_scan_writes.sql) runs AFTER the deploy.

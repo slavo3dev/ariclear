@@ -2,6 +2,7 @@
 
 import { useState, useRef } from 'react';
 import { httpReason, track } from '@/lib/analytics';
+import { scoreHex } from '@/lib/score';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -41,10 +42,6 @@ function normalizeUrl(raw: string): string {
 
 // ─── Score Ring ───────────────────────────────────────────────────────────────
 
-function scoreColor(score: number): string {
-	return score >= 70 ? '#5a8a5a' : score >= 45 ? '#c8832a' : '#b84c4c';
-}
-
 function ScoreRing({
 	score,
 	label,
@@ -57,7 +54,7 @@ function ScoreRing({
 	const r = (size - 10) / 2;
 	const circ = 2 * Math.PI * r;
 	const fill = (score / 100) * circ;
-	const color = scoreColor(score);
+	const color = scoreHex(score);
 
 	return (
 		<div className='flex flex-col items-center gap-1'>
@@ -115,7 +112,7 @@ function Readout({
 	icon: string;
 	readout: DemoReadout;
 }) {
-	const color = scoreColor(readout.score);
+	const color = scoreHex(readout.score);
 	return (
 		<div className='rounded-xl border border-[#eee0d0] bg-[#fffcf8] px-4 py-3'>
 			<div className='flex items-center justify-between gap-3'>
@@ -152,7 +149,7 @@ function TeaserResult({
 	result: DemoResult;
 	onSignUp: () => void;
 }) {
-	const overallColor = scoreColor(result.overallScore);
+	const overallColor = scoreHex(result.overallScore);
 
 	return (
 		<div

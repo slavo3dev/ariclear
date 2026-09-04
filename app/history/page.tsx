@@ -12,6 +12,7 @@ import {
   useAuth
 } from "@ariclear/components";
 import { ScoreTrend } from "./ScoreTrend";
+import { scoreChip } from '@/lib/score';
 
 type Scan = {
   id: string;
@@ -192,15 +193,10 @@ export default function HistoryPage() {
   const toggleDomain = (domain: string) => {
     setExpandedDomains(prev => {
       const next = new Set(prev);
-      next.has(domain) ? next.delete(domain) : next.add(domain);
+      if (next.has(domain)) next.delete(domain);
+      else next.add(domain);
       return next;
     });
-  };
-
-  const getScoreColor = (score: number) => {
-    if (score >= 80) return 'text-green-700 bg-green-50 ring-green-200';
-    if (score >= 60) return 'text-yellow-700 bg-yellow-50 ring-yellow-200';
-    return 'text-red-700 bg-red-50 ring-red-200';
   };
 
   const getScoreGrade = (score: number) => {
@@ -423,7 +419,7 @@ export default function HistoryPage() {
                         </div>
                         {/* Latest score + bar */}
                         <div className="mt-2 flex items-center gap-3">
-                          <div className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 ring-1 text-xs font-semibold ${getScoreColor(latestScan.overall_score)}`}>
+                          <div className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 ring-1 text-xs font-semibold ${scoreChip(latestScan.overall_score)}`}>
                             {latestScan.overall_score}
                             <span className="opacity-70">{getScoreGrade(latestScan.overall_score)}</span>
                           </div>
@@ -485,7 +481,7 @@ export default function HistoryPage() {
                             }`}
                           >
                             <div className="flex-1 min-w-0 flex items-center gap-3 flex-wrap">
-                              <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${getScoreColor(scan.overall_score)}`}>
+                              <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${scoreChip(scan.overall_score)}`}>
                                 {scan.overall_score}
                               </span>
                               <span className="text-xs text-choco-500">

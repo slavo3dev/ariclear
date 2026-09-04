@@ -1,5 +1,9 @@
 -- 20261118000000_legion_plan.sql
 --
+-- STATUS: APPLIED in production (verified 2026-12-03 against the live schema,
+-- supabase/baseline/20261203_live_public_schema.sql). The "NOT APPLIED" note
+-- below is historical. Applied by hand in the SQL Editor, so the Supabase
+-- migration history table does not list it.
 -- NOT APPLIED. Safe to run before or after the deploy of the Legion code
 -- (it only widens what is allowed).
 --

@@ -3,6 +3,7 @@
 // ScanReport shape used by the results screen and the PDF.
 
 import { normalizeDomain } from '@/lib/domain';
+import { overallScore } from '@/lib/score';
 import type { Issue, ScanReport, Suggestion } from './types';
 
 export type ActionStep = {
@@ -158,7 +159,7 @@ export function reportFromAnalyze(
 	}
 
 	return {
-		score: Math.round((humanScore + aiScore) / 2),
+		score: overallScore(humanScore, aiScore),
 		metadata: { scannedAt, url, domain },
 		issues,
 		suggestions,

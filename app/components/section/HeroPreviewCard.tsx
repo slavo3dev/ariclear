@@ -69,8 +69,8 @@ export function HeroPreviewCard() {
         </div>
 
         <p className="mt-3 text-[11px] text-choco-200">
-          This is a mock preview. The real AriClear will analyze your actual
-          homepage once early access launches.
+          This is a sample preview. Run a scan to see the real analysis of your
+          homepage.
         </p>
       </div>
     </div>

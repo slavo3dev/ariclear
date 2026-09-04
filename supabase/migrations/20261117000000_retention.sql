@@ -1,5 +1,9 @@
 -- 20261117000000_retention.sql
 --
+-- STATUS: APPLIED in production (verified 2026-12-03 against the live schema,
+-- supabase/baseline/20261203_live_public_schema.sql). The "NOT APPLIED" note
+-- below is historical. Applied by hand in the SQL Editor, so the Supabase
+-- migration history table does not list it.
 -- Phase 4 (retention). NOT APPLIED. Additive: run it BEFORE deploying, right
 -- after 20261116000000_server_save_and_rate_limits.sql.
 --

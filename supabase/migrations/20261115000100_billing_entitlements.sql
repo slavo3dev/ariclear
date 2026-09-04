@@ -1,6 +1,10 @@
 -- 20261115000100_billing_entitlements.sql
 --
 -- Phase 1: billing + entitlements.
+-- STATUS: APPLIED in production (verified 2026-12-03 against the live schema,
+-- supabase/baseline/20261203_live_public_schema.sql). The "NOT APPLIED" note
+-- below is historical. Applied by hand in the SQL Editor, so the Supabase
+-- migration history table does not list it.
 -- NOT APPLIED. Run it in the AriClear project's SQL Editor, then deploy the
 -- Phase 1 code. Run the migration FIRST: the new code calls claim_scan() and
 -- apply_purchase(), which this file creates.

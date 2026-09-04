@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Modal, PreorderForm } from "@ariclear/components";
 
 /** Which plan the contact form is about. Defaults to Centurion. */
@@ -20,14 +20,8 @@ export function PreorderProvider({ children }: { children: React.ReactNode }) {
   const [openModal, setOpenModal] = useState(false);
   const [plan, setPlan] = useState<ContactPlan | null>(null);
 
-  // Auto open on first visit
-  useEffect(() => {
-    const seen = localStorage.getItem("ariclear_preorder_popup_seen");
-    if (!seen) {
-      setTimeout(() => setOpenModal(true), 600); // small delay for nicer effect
-      localStorage.setItem("ariclear_preorder_popup_seen", "true");
-    }
-  }, []);
+  // The modal opens only when asked (plan cards, Legion quote, "Questions?").
+  // The old auto-open on first visit was removed in Phase 01.
 
   return (
     <PreorderContext.Provider

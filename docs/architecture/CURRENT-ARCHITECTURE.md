@@ -1,0 +1,165 @@
+# Current architecture (IMPLEMENTED)
+
+This document describes **only what exists in the code** on branch `phase-01-foundation` (Phase 01, December 2026). Planned work is in [TARGET-ARCHITECTURE.md](TARGET-ARCHITECTURE.md) and is labelled **PROPOSED** there. Keep this file in sync with the code (see `AGENTS.md`).
+
+## 1. Overview
+
+AriClear is one Next.js 16 application on Vercel, backed by one Supabase project.
+
+- **Sign-up and access:** users sign up with email and password.
+- **Scans:** a user scans a homepage. The server fetches the page safely, extracts the visible content, asks `gpt-4o-mini` for a structured report, runs deterministic technical checks, and saves the result atomically.
+- **Paid plans:** one-time Stripe payments covering 6 months. They unlock re-scans, technical checks, the rewrite tester, PDF reports and the score trend.
+- **Weekly re-scans:** a daily cron re-scans each paid site once a week.
+
+```
+Browser ──► proxy.ts (auth gate) ──► app/** pages (React 19)
+   │
+   └──► app/api/** route handlers ──► lib/** (analysis, entitlements, billing, security)
+                                       ├─► Supabase (Postgres + Auth)      [service role / user client]
+                                       ├─► OpenAI gpt-4o-mini              [every scan]
+                                       ├─► Anthropic Claude                [Legion scans, brand beta]
+                                       ├─► Stripe                          [checkout, webhook]
+                                       └─► target website                  [via safeFetch only]
+Vercel Cron (daily 07:00 UTC) ──► /api/cron/rescan
+```
+
+## 2. Stack
+
+Next.js 16.0.7 (App Router; `proxy.ts` = middleware), React 19.2, TypeScript 5, Tailwind CSS 4 (tokens in `app/globals.css`), Supabase (`@supabase/ssr`, `supabase-js`), Stripe 23, `openai` 6, `@anthropic-ai/sdk` 1.4, cheerio, jsPDF (loaded on demand), Vitest 3 (tests). Package manager: pnpm 10.
+
+## 3. Code layout
+
+| Path | Contents |
+|---|---|
+| `app/` | Pages, `app/api/**/route.ts` handlers, `app/components/**` UI |
+| `lib/analysis/` | `runScan` (pipeline), `extractPage`, `reportPrompt` (prompt + schema), `claudeScan` and `combineReports` (two-model), `technicalChecks`, `scanRow` (sanitize → DB row), `fetchFailure`, `untrusted` (prompt fencing) |
+| `lib/ai/limits.ts` | AI timeouts, output caps and daily limits (env-configurable) |
+| `lib/score.ts` | `clampScore`, `overallScore`, score bands and colours (single source of truth) |
+| `lib/entitlements.ts` / `.server.ts` | Plans, limits, gates (pure) / loading and `record_scan` (server) |
+| `lib/security/` | `safeFetch` (SSRF guard), `rateLimit` (Upstash → Supabase → memory) |
+| `lib/billing/stripe.ts` | Stripe client, price ids |
+| `lib/brand/` | Brand alignment beta (Claude Haiku) |
+| `lib/email/` | Score digest and unsubscribe (no provider connected) |
+| `lib/report/` | Report model and the PDF (built in the browser) |
+| `lib/analytics.ts` | GA4 events (browser) |
+| `supabase/baseline/` | Read-only snapshot of the live `public` schema |
+| `supabase/migrations/` | Schema changes, applied by hand |
+| `tests/` | Vitest: `unit/`, `api/` (route handlers with mocked services) |
+| `scripts/eval/` | Score-stability eval (real AI calls) |
+
+## 4. Pages
+
+| Route | Access | Purpose |
+|---|---|---|
+| `/` | public (signed-in users go to `/dashboard`) | Marketing page and demo scan. Hero buttons link to `/scan` and `/pricing` |
+| `/scan` | public page; scanning needs an account | Scan form; after a scan the user goes to `/scan/[id]` |
+| `/scan/[id]` | owner | Report: scores, checklist, human and AI read, suggested copy, rewrite tester\*, technical checks\*, action plan, AI prompt, PDF\* |
+| `/dashboard` | signed in | Site cards, score changes, re-scan, brand card |
+| `/history` | signed in | Scans by domain, trend chart\* |
+| `/brand-awareness` | signed in | Brand alignment beta |
+| `/pricing` | public | Plans; Stripe checkout; Legion quote form |
+| `/billing/success`, `/billing/cancel` | public (noindex) | After checkout |
+| `/verify-email`, `/reset-password`, `/confirm`, `/auth-error` | public (noindex) | Auth email flows |
+| `/privacy`, `/terms`, `/refund` | public | Legal (draft banner until `LEGAL_REVIEWED`) |
+| `not-found` | — | 404 page |
+
+\* paid feature, enforced by the API.
+
+## 5. API
+
+| Route | Auth | Limits | Notes |
+|---|---|---|---|
+| `POST /api/analyze` | session | 10/min, `AI_SCANS_PER_DAY`/day per user; two-model capped by `AI_TWO_MODEL_SCANS_PER_DAY` | plan gate, atomic `record_scan`, maxDuration 300 |
+| `POST /api/demo-scan` | public | 3/min and 15/day per IP; `DEMO_DAILY_CAP` site-wide | 30 s model timeout |
+| `POST /api/auth/signup`, `login`, `reset` | public | per IP and/or email | |
+| `POST /api/auth/update-password` | session | 5/h per user, 10/h per IP | validated; generic errors |
+| `GET /api/auth/confirm` | public | — | redirects to `next` or `/auth-error` |
+| `GET /api/auth/user`, `POST /api/auth/logout` | cookie | — | |
+| `GET /api/scans`, `/api/scans/limit`, `/api/scans/stats` | session | — | RLS |
+| `GET/PATCH/DELETE /api/scans/[id]` | owner | — | PATCH = checklist |
+| `GET /api/scans/[id]/report` | owner + `pdf` | — | |
+| `GET /api/scans/[id]/technical` | owner + `technicalChecks` | 10/min | |
+| `POST /api/scans/[id]/rewrite-test` | owner + `rewriteTest` | 6/min, 60/day | |
+| `POST /api/brand-awareness/analyze` | session | 5/min, `AI_BRAND_CHECKS_PER_DAY`/day | |
+| `POST /api/billing/checkout` | session | 5/min | |
+| `POST /api/billing/webhook` | Stripe signature | — | idempotent |
+| `GET /api/cron/rescan` | `Bearer CRON_SECRET` | — | |
+| `GET/POST /api/email/unsubscribe` | HMAC token | — | |
+| `POST /api/plan-request` | public | 5 per 10 min per IP | Legion and plan leads |
+| `GET /api/subscription` | session | — | |
+
+## 6. Scan pipeline (`lib/analysis/runScan.ts`)
+
+1. **Fetch the page:** `safeFetch(url)`, with a 10 s timeout, a 2 MB cap and 3 redirects (each hop re-checked). No JavaScript is rendered.
+2. **Extract** (`extractPage`):
+   - title, meta and OG description, first H1, up to 6 H2s, 12 nav labels, and 5000 characters of visible main text;
+   - bot-check and empty pages are refused and not counted against the plan.
+3. **Model report:** `gpt-4o-mini`, temperature 0.15, JSON output.
+   - The output cap is `AI_SCAN_MAX_OUTPUT_TOKENS`; the timeout is `AI_OPENAI_TIMEOUT_MS`.
+   - Page content is fenced as untrusted data.
+   - **Legion:** GPT and Claude Opus review in parallel, the scores are averaged in code, and Claude Opus merges the text. If one model fails, the other's report is used.
+4. **Sanitize** (`scanRow`): scores are clamped, list lengths and string sizes are capped, and `overall = overallScore(clarity, ai)`.
+5. **Technical checks** (`technicalChecks`): 15 deterministic checks, run in parallel with step 3. These include robots rules for AI answer bots, llms.txt, JSON-LD, title, meta, H1 and Open Graph. The result is saved as `technical_score` and is **not** part of the overall score.
+6. **Save:** `record_scan()` atomically checks the plan limits, reserves the site slot, increments the scan count and inserts the row.
+
+The "AI-SEO" score is the model's assessment of the page text. **No AI search engine is queried.**
+
+## 7. Data (Supabase, `public` schema)
+
+The source of truth is `supabase/baseline/20261203_live_public_schema.sql`, a live snapshot. Migrations up to `20261118000000` are included in it.
+
+| Table | Purpose | Client access (RLS) |
+|---|---|---|
+| `user_subscriptions` | tier, websites_limit, plan_expires_at, is_comp, scans_used_total, email_digest | SELECT own |
+| `user_websites` | sites per user | SELECT own |
+| `scans` | one row per scan | SELECT own, DELETE own |
+| `rewrite_tests` | rewrite tester attempts | SELECT own |
+| `purchases` | Stripe purchases and terms | SELECT own |
+| `stripe_events` | webhook idempotency | none |
+| `plan_requests` | leads | none |
+| `rate_limits` | rate-limit fallback | none |
+| `admin_users`, `questions`, `comments`, `video_jobs` | legacy, unused by code | see SECURITY.md |
+
+**SECURITY DEFINER functions** (callable by `service_role` only): `record_scan`, `claim_scan`, `apply_purchase`, `revoke_purchase`, `rate_limit_hit`, `due_rescans`.
+
+**Triggers:**
+- `handle_new_user` creates the free subscription row for each new user.
+- Deleting a site's last scan removes the site.
+
+**Latest migration:** `20261203000000_least_privilege.sql` (applied by the owner on 2026-12-03).
+
+## 8. Plans (`lib/entitlements.ts`)
+
+| Plan | Tier | Price | Sites | Scans | Paid features |
+|---|---|---|---|---|---|
+| Free | `free` | $0 | 1 | 1 for life | — |
+| Gladiator | `starter` | $39 / 6 months | 1 | unlimited\*\* | yes |
+| Centurion | `pro` | $99 / 6 months | 3 | unlimited\*\* | yes |
+| Legion | `pro`, `websites_limit` > 3 | quote | 4–1000 | unlimited\*\* | yes, plus two-model scans |
+
+\*\* subject to `AI_SCANS_PER_DAY`.
+
+Comp accounts (`is_comp`, no end date) never expire. An expired plan behaves as free, and saved scans stay readable.
+
+## 9. Background jobs
+
+`/api/cron/rescan` runs daily at 07:00 UTC (`vercel.json`).
+- It re-scans paid sites whose last scan is older than `RESCAN_MIN_AGE_DAYS` (default 7), `RESCAN_BATCH` at a time (default 10), two in parallel.
+- Legion two-model scans start only in the first 80 s of a run.
+- The digest email is built, but **no email provider is connected**: `EMAIL_PROVIDER` is unset or `log`, so nothing is delivered.
+
+## 10. Configuration
+
+All variables are documented in `.env.example`. Required in production:
+- the `NEXT_PUBLIC_SUPABASE_ARI_CLEAR_*` URL and anon key
+- `SUPABASE_ARI_CLEAR_SERVICE_ROLE_KEY`
+- `OPENAI_API_KEY`
+- the `STRIPE_*` variables
+- `CRON_SECRET`
+
+`ANTHROPIC_API_KEY` is needed for Legion and brand checks; Upstash is optional. The AI limits are optional (`AI_*`).
+
+## 11. Quality gates
+
+- **CI:** `.github/workflows/ci.yml` runs lint, type check, Vitest and the production build, using placeholder environment values with no secrets.
+- **Tests:** 90 tests cover entitlements and scan limits, scoring, SSRF, rate limits, AI limits, prompt fencing, the analyze route, auth routes and the proxy, Stripe webhook idempotency, and the scan pipeline end to end with the network mocked.

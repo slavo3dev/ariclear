@@ -39,12 +39,18 @@ import { runTechnicalChecks } from '@/lib/analysis/technicalChecks';
 import { describeFetchFailure, describeUnscorablePage } from '@/lib/analysis/fetchFailure';
 import { safeFetch, UnsafeUrlError } from '@/lib/security/safeFetch';
 import { createLogger, errorCode } from '@/lib/logger';
+import { aiLimits } from '@/lib/ai/limits';
 
 const log = createLogger('run-scan');
 
 let openai: OpenAI | null = null;
 function client(): OpenAI {
-	openai ??= new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+	const limits = aiLimits();
+	openai ??= new OpenAI({
+		apiKey: process.env.OPENAI_API_KEY,
+		timeout: limits.openaiTimeoutMs,
+		maxRetries: limits.openaiMaxRetries,
+	});
 	return openai;
 }
 
@@ -89,6 +95,7 @@ export async function modelReport(url: string, html: string): Promise<AnalyzeMod
 			],
 			response_format: { type: 'json_object' },
 			temperature: 0.15,
+			max_tokens: aiLimits().scanMaxOutputTokens,
 		});
 	} catch (err) {
 		const e = err as { status?: number; code?: string };
