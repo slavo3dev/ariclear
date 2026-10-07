@@ -13,6 +13,8 @@ export type StringProp = {
 	maxLength?: number;
 	/** 'uuid' is checked with a regular expression. */
 	format?: 'uuid';
+	/** Allowed values (closed list). */
+	enum?: readonly string[];
 };
 export type IntegerProp = {
 	type: 'integer';
@@ -61,6 +63,9 @@ export function validateInput(schema: ObjectSchema, raw: unknown): Validated {
 			}
 			if (prop.format === 'uuid' && !UUID.test(s)) {
 				return { ok: false, error: `"${key}" must be a scan id (a UUID).` };
+			}
+			if (prop.enum && s !== '' && !prop.enum.includes(s)) {
+				return { ok: false, error: `"${key}" must be one of: ${prop.enum.join(', ')}.` };
 			}
 			// An optional string that is empty counts as not given.
 			if (s === '' && !schema.required.includes(key)) continue;

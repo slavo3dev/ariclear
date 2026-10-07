@@ -1,7 +1,8 @@
 // tests/helpers/fakeDb.ts
 // An in-memory stand-in for the parts of the Supabase query builder that
-// lib/agent uses: from().select/insert/update/delete with eq, gte, lt,
-// order, limit, single/maybeSingle, and count. Filters really filter, so
+// lib/agent uses: from().select/insert/update/delete with eq, gte, lt, or
+// (PostgREST "col.op.value,..." with is.null / lt / gt / eq), order, limit,
+// single/maybeSingle, and count. Filters really filter, so
 // ownership checks (eq('user_id', ...)) are exercised, not mocked away.
 
 type Row = Record<string, unknown>;
@@ -104,6 +105,23 @@ export function fakeDb(initial: Record<string, Row[]> = {}, opts: { failTables?:
 			},
 			lt(k: string, v: string | number) {
 				filters.push((r) => (r[k] as string | number) < v);
+				return api;
+			},
+			or(expr: string) {
+				const parts = expr.split(',').map((p) => {
+					const [col, op, ...rest] = p.split('.');
+					const val = rest.join('.');
+					return (r: Row) => {
+						const x = r[col] as string | number | null | undefined;
+						if (op === 'is' && val === 'null') return x === null || x === undefined;
+						if (x === null || x === undefined) return false;
+						if (op === 'lt') return x < val;
+						if (op === 'gt') return x > val;
+						if (op === 'eq') return String(x) === val;
+						throw new Error(`fakeDb: unsupported or() op ${op}`);
+					};
+				});
+				filters.push((r) => parts.some((f) => f(r)));
 				return api;
 			},
 			order(key: string, o?: { ascending?: boolean }) {

@@ -7,7 +7,7 @@
 // session, because client roles cannot write these tables.
 
 import { supabaseAriClearAdmin } from '@/lib/supabase/admin';
-import { isUuid, ServiceError, type UserScope } from './services/scans';
+import { dbDiag, isUuid, ServiceError, type UserScope } from './services/scans';
 import type { NewMessage } from './orchestrator';
 import type { StoredMessage } from './model/types';
 import {
@@ -31,7 +31,12 @@ type MessageRow = {
 	created_at: string;
 };
 
-const unavailable = () => new ServiceError('unavailable', 'Conversations are not available right now.');
+/** A safe error for the user; the cause (database error code) is for logs. */
+const unavailable = (error?: unknown) =>
+	new ServiceError('unavailable', 'Conversations are not available right now.', error ? dbDiag(error) : 'db_no_data');
+
+/** A turn claim older than this counts as released (a crashed request). */
+export const TURN_LOCK_MS = 5 * 60_000;
 
 export function cleanTitle(raw: string): string {
 	const t = raw.replace(/\s+/g, ' ').trim();
@@ -46,7 +51,7 @@ export async function listConversations(scope: UserScope): Promise<ConversationS
 		.eq('user_id', scope.userId)
 		.order('updated_at', { ascending: false })
 		.limit(LIST_LIMIT);
-	if (error) throw unavailable();
+	if (error) throw unavailable(error);
 	return (data ?? []).map((c: { id: string; title: string; updated_at: string }) => ({
 		id: c.id,
 		title: c.title,
@@ -63,7 +68,7 @@ export async function getConversation(scope: UserScope, id: string): Promise<Con
 		.eq('id', id)
 		.eq('user_id', scope.userId)
 		.maybeSingle();
-	if (error) throw unavailable();
+	if (error) throw unavailable(error);
 	return data ? { id: data.id, title: data.title, updatedAt: data.updated_at } : null;
 }
 
@@ -75,7 +80,7 @@ async function loadRows(scope: UserScope, conversationId: string): Promise<Messa
 		.eq('user_id', scope.userId)
 		.order('seq', { ascending: true })
 		.limit(MAX_MESSAGES_PER_CONVERSATION + 50);
-	if (error) throw unavailable();
+	if (error) throw unavailable(error);
 	return (data ?? []) as MessageRow[];
 }
 
@@ -123,17 +128,18 @@ export async function countMessages(scope: UserScope, conversationId: string): P
 		.select('id', { count: 'exact', head: true })
 		.eq('conversation_id', conversationId)
 		.eq('user_id', scope.userId);
-	if (error) throw unavailable();
+	if (error) throw unavailable(error);
 	return count ?? 0;
 }
 
 export async function createConversation(userId: string, title: string): Promise<ConversationSummary> {
 	const { data, error } = await supabaseAriClearAdmin()
 		.from('agent_conversations')
-		.insert({ user_id: userId, title: cleanTitle(title) })
+		// Created already claimed by the turn that creates it.
+		.insert({ user_id: userId, title: cleanTitle(title), turn_started_at: new Date().toISOString() })
 		.select('id, title, updated_at')
 		.single();
-	if (error || !data) throw unavailable();
+	if (error || !data) throw unavailable(error);
 	return { id: data.id, title: data.title, updatedAt: data.updated_at };
 }
 
@@ -157,9 +163,11 @@ export async function appendMessages(
 			model: m.model,
 			input_tokens: m.inputTokens,
 			output_tokens: m.outputTokens,
+			cache_read_tokens: m.cacheReadTokens ?? null,
+			cache_write_tokens: m.cacheWriteTokens ?? null,
 		})),
 	);
-	if (error) throw unavailable();
+	if (error) throw unavailable(error);
 	await admin
 		.from('agent_conversations')
 		.update({ updated_at: new Date().toISOString() })
@@ -177,7 +185,7 @@ export async function renameConversation(userId: string, id: string, title: stri
 		.eq('user_id', userId)
 		.select('id, title, updated_at')
 		.maybeSingle();
-	if (error) throw unavailable();
+	if (error) throw unavailable(error);
 	return data ? { id: data.id, title: data.title, updatedAt: data.updated_at } : null;
 }
 
@@ -190,6 +198,39 @@ export async function deleteConversation(userId: string, id: string): Promise<bo
 		.eq('id', id)
 		.eq('user_id', userId)
 		.select('id');
-	if (error) throw unavailable();
+	if (error) throw unavailable(error);
 	return (data ?? []).length > 0;
+}
+
+/**
+ * Claim a conversation for one turn: one atomic UPDATE that succeeds only if
+ * no other turn is running (or the last claim is stale). False when the
+ * conversation is busy or not the user's. The same conversation open in two
+ * windows therefore cannot run two turns at once.
+ */
+export async function claimTurn(userId: string, id: string, now = new Date()): Promise<boolean> {
+	if (!isUuid(id)) return false;
+	const stale = new Date(now.getTime() - TURN_LOCK_MS).toISOString();
+	const { data, error } = await supabaseAriClearAdmin()
+		.from('agent_conversations')
+		.update({ turn_started_at: now.toISOString() })
+		.eq('id', id)
+		.eq('user_id', userId)
+		.or(`turn_started_at.is.null,turn_started_at.lt.${stale}`)
+		.select('id');
+	if (error) throw unavailable(error);
+	return (data ?? []).length > 0;
+}
+
+/** Release a turn claim. Never throws: a stale claim expires on its own. */
+export async function releaseTurn(userId: string, id: string): Promise<void> {
+	try {
+		await supabaseAriClearAdmin()
+			.from('agent_conversations')
+			.update({ turn_started_at: null })
+			.eq('id', id)
+			.eq('user_id', userId);
+	} catch {
+		// expires after TURN_LOCK_MS
+	}
 }

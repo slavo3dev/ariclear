@@ -1,17 +1,34 @@
 // lib/analysis/technicalChecks.ts
-// Deterministic (no LLM) technical checks for AI + search readiness.
-// Same input -> same output, every time. Each check can carry a copy-paste fix.
+// Deterministic (no LLM) technical checks for AI and search readiness.
+// Same evidence -> same result, every time. Each check can carry a
+// copy-paste fix.
+//
+// The checks read SiteEvidence (lib/analysis/siteEvidence), which a full
+// scan gathers once and shares with the scoring rubric and the model prompt.
+// runTechnicalChecks(url) fetches the page itself, for the live checks on
+// the report page (GET /api/scans/[id]/technical) and the PDF fallback.
+//
+// 'unknown' means the check could not be performed (e.g. robots.txt timed
+// out). It is shown as "could not check", never as missing, and does not
+// count toward the score.
 
-import * as cheerio from 'cheerio';
 import { safeFetch } from '@/lib/security/safeFetch';
+import type { IssueCategory } from '@/lib/analysis/taxonomy';
+import {
+	ANSWER_BOTS,
+	gatherSiteEvidence,
+	SCAN_USER_AGENT,
+	type SiteEvidence,
+} from '@/lib/analysis/siteEvidence';
 
-export type CheckStatus = 'pass' | 'warn' | 'fail';
+export type CheckStatus = 'pass' | 'warn' | 'fail' | 'unknown';
 export type CheckImpact = 'high' | 'medium' | 'low';
 export type CheckGroup =
 	| 'Crawlability'
 	| 'AI crawlers'
 	| 'Structured data'
 	| 'Page basics'
+	| 'Accessibility'
 	| 'Sharing';
 
 export type TechnicalCheck = {
@@ -27,113 +44,36 @@ export type TechnicalCheck = {
 export type TechnicalReport = {
 	url: string;
 	finalUrl: string;
-	score: number; // 0-100, weighted by impact
-	counts: { pass: number; warn: number; fail: number };
+	score: number; // 0-100, weighted by impact, over the checks that could run
+	counts: { pass: number; warn: number; fail: number; unknown: number };
 	checks: TechnicalCheck[];
 };
 
-const UA = 'AriClearBot/1.0 (+https://ariclear.com)';
-
-// ─── robots.txt parsing ───────────────────────────────────────────────────────
-
-type RobotsGroup = { agents: string[]; disallow: string[]; allow: string[] };
-
-function parseRobots(text: string): { groups: RobotsGroup[]; sitemaps: string[] } {
-	const groups: RobotsGroup[] = [];
-	const sitemaps: string[] = [];
-	let current: RobotsGroup | null = null;
-	let lastWasAgent = false;
-
-	for (const rawLine of text.split(/\r?\n/)) {
-		const line = rawLine.split('#')[0].trim();
-		if (!line) continue;
-		const idx = line.indexOf(':');
-		if (idx < 0) continue;
-		const key = line.slice(0, idx).trim().toLowerCase();
-		const value = line.slice(idx + 1).trim();
-
-		if (key === 'user-agent') {
-			if (!current || !lastWasAgent) {
-				current = { agents: [], disallow: [], allow: [] };
-				groups.push(current);
-			}
-			current.agents.push(value.toLowerCase());
-			lastWasAgent = true;
-		} else {
-			lastWasAgent = false;
-			if (key === 'sitemap') sitemaps.push(value);
-			else if (current && key === 'disallow') current.disallow.push(value);
-			else if (current && key === 'allow') current.allow.push(value);
-		}
-	}
-	return { groups, sitemaps };
-}
-
-/** true if this agent is blocked from the whole site ("Disallow: /") */
-function blocksWholeSite(groups: RobotsGroup[], agent: string): boolean {
-	const a = agent.toLowerCase();
-	const specific = groups.filter((g) => g.agents.includes(a));
-	const applicable = specific.length
-		? specific
-		: groups.filter((g) => g.agents.includes('*'));
-	return applicable.some(
-		(g) => g.disallow.includes('/') && !g.allow.includes('/'),
-	);
-}
-
-// Bots that fetch pages to ANSWER users (blocking them hurts AI visibility)
-const ANSWER_BOTS = [
-	'OAI-SearchBot',
-	'ChatGPT-User',
-	'PerplexityBot',
-	'Perplexity-User',
-	'Claude-SearchBot',
-	'Claude-User',
-];
-// Bots that collect TRAINING data (blocking is a legitimate choice)
-const TRAINING_BOTS = ['GPTBot', 'ClaudeBot', 'Google-Extended', 'CCBot', 'Applebot-Extended'];
-
-// ─── helpers ──────────────────────────────────────────────────────────────────
-
-function collectJsonLdTypes(node: unknown, out: Set<string>) {
-	if (Array.isArray(node)) {
-		node.forEach((n) => collectJsonLdTypes(n, out));
-		return;
-	}
-	if (node && typeof node === 'object') {
-		const obj = node as Record<string, unknown>;
-		const t = obj['@type'];
-		if (typeof t === 'string') out.add(t);
-		else if (Array.isArray(t)) t.forEach((x) => typeof x === 'string' && out.add(x));
-		if (obj['@graph']) collectJsonLdTypes(obj['@graph'], out);
-	}
-}
-
-const BUSINESS_TYPES = new Set([
-	'Organization',
-	'Corporation',
-	'LocalBusiness',
-	'ProfessionalService',
-	'Product',
-	'SoftwareApplication',
-	'WebApplication',
-	'Service',
-	'Person',
-	'Store',
-	'Restaurant',
-]);
-
-function siteName(origin: string, title: string, ogSiteName: string): string {
-	if (ogSiteName) return ogSiteName;
-	const part = title.split(/\s[|\-–—·:]\s/)[0]?.trim();
-	return part || new URL(origin).hostname.replace(/^www\./, '');
-}
+/** Issue category of each check (lib/analysis/taxonomy CHECK_CATEGORIES). */
+export const CHECK_CATEGORY: Record<string, IssueCategory> = {
+	'raw-html-content': 'ai_crawler_access',
+	noindex: 'technical_seo',
+	https: 'technical_seo',
+	sitemap: 'technical_seo',
+	robots: 'ai_crawler_access',
+	'llms-txt': 'ai_crawler_access',
+	'json-ld': 'structured_data',
+	'json-ld-valid': 'structured_data',
+	title: 'technical_seo',
+	'meta-description': 'technical_seo',
+	h1: 'technical_seo',
+	h2: 'technical_seo',
+	canonical: 'technical_seo',
+	lang: 'accessibility',
+	viewport: 'accessibility',
+	'img-alt': 'accessibility',
+	'open-graph': 'technical_seo',
+};
 
 // JSON string safe to embed inside <script type="application/ld+json">
 const jsonEscape = (s: string) => JSON.stringify(s).replace(/</g, '\\u003c');
 // HTML attribute value (double-quoted)
-const attr = (s: string) =>
-	`"${s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`;
+const attr = (s: string) => `"${s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`;
 
 function buildJsonLd(name: string, url: string, description: string): string {
 	return `<script type="application/ld+json">
@@ -159,11 +99,7 @@ function buildJsonLd(name: string, url: string, description: string): string {
 </script>`;
 }
 
-function buildLlmsTxt(
-	name: string,
-	description: string,
-	links: { text: string; href: string }[],
-): string {
+function buildLlmsTxt(name: string, description: string, links: { text: string; href: string }[]): string {
 	const lines = [
 		`# ${name}`,
 		'',
@@ -176,104 +112,71 @@ function buildLlmsTxt(
 	return lines.join('\n');
 }
 
-// ─── main ─────────────────────────────────────────────────────────────────────
-
-export async function runTechnicalChecks(rawUrl: string): Promise<TechnicalReport> {
-	const page = await safeFetch(rawUrl, {
-		timeoutMs: 10_000,
-		maxBytes: 1_500_000,
-		headers: { 'User-Agent': UA, Accept: 'text/html' },
-	});
-
-	const finalUrl = new URL(page.finalUrl);
-	const origin = finalUrl.origin;
-	const $ = cheerio.load(page.body);
-
-	const title = $('title').first().text().trim();
-	const metaDesc = $('meta[name="description"]').attr('content')?.trim() ?? '';
-	const ogSite = $('meta[property="og:site_name"]').attr('content')?.trim() ?? '';
-	const name = siteName(origin, title, ogSite);
-
-	// Fetch robots.txt, llms.txt (and sitemap.xml if robots has none) in parallel
-	const sideFetch = async (path: string, readBody: boolean) => {
-		try {
-			return await safeFetch(origin + path, {
-				timeoutMs: 6_000,
-				maxBytes: 300_000,
-				readBody,
-				headers: { 'User-Agent': UA },
-			});
-		} catch {
-			return null;
-		}
-	};
-	const [robotsRes, llmsRes] = await Promise.all([
-		sideFetch('/robots.txt', true),
-		sideFetch('/llms.txt', true),
-	]);
-	const robotsOk =
-		!!robotsRes &&
-		robotsRes.ok &&
-		!/<html[\s>]/i.test(robotsRes.body.slice(0, 500));
-	const robots = robotsOk ? parseRobots(robotsRes!.body) : { groups: [], sitemaps: [] };
-
-	let sitemapOk = robots.sitemaps.length > 0;
-	if (!sitemapOk) {
-		const sm = await sideFetch('/sitemap.xml', false);
-		sitemapOk = !!sm && sm.ok;
-	}
-
+/** The checks for one page's evidence. Pure. */
+export function checksFromEvidence(e: SiteEvidence): TechnicalCheck[] {
 	const checks: TechnicalCheck[] = [];
 	const add = (c: TechnicalCheck) => checks.push(c);
+	const final = new URL(e.finalUrl);
 
 	// ── Crawlability ──
-	const bodyText = (() => {
-		const $b = cheerio.load(page.body);
-		$b('script, style, noscript, svg').remove();
-		return $b('body').text().replace(/\s+/g, ' ').trim();
-	})();
 	add({
 		id: 'raw-html-content',
 		group: 'Crawlability',
 		label: 'Content is readable without JavaScript',
 		impact: 'high',
-		status: bodyText.length >= 600 ? 'pass' : bodyText.length >= 200 ? 'warn' : 'fail',
+		status: e.rawTextChars >= 600 ? 'pass' : e.rawTextChars >= 200 ? 'warn' : 'fail',
 		detail:
-			bodyText.length >= 600
-				? `${bodyText.length} characters of text are in the raw HTML — crawlers that do not run JavaScript can read your page.`
-				: `Only ${bodyText.length} characters of text are in the raw HTML. Many AI crawlers do not run JavaScript, so they may see an almost empty page. Use server-side rendering or pre-rendering for your key pages.`,
+			e.rawTextChars >= 600
+				? `${e.rawTextChars} characters of text are in the raw HTML, so crawlers that do not run JavaScript can read the page.`
+				: `Only ${e.rawTextChars} characters of text are in the raw HTML. Many AI crawlers do not run JavaScript, so they may see an almost empty page. Use server-side rendering or pre-rendering for key pages.`,
+	});
+	add({
+		id: 'noindex',
+		group: 'Crawlability',
+		label: 'Page is not set to noindex',
+		impact: 'high',
+		status: e.noindex ? 'fail' : 'pass',
+		detail: e.noindex
+			? `The page has <meta name="robots" content="${e.metaRobots ?? ''}">, which tells search engines not to index it.`
+			: 'No noindex directive in the page.',
 	});
 	add({
 		id: 'https',
 		group: 'Crawlability',
 		label: 'Served over HTTPS',
 		impact: 'medium',
-		status: finalUrl.protocol === 'https:' ? 'pass' : 'fail',
-		detail:
-			finalUrl.protocol === 'https:'
-				? 'The page is served over HTTPS.'
-				: 'The page is served over plain HTTP. Redirect to HTTPS.',
+		status: e.https ? 'pass' : 'fail',
+		detail: e.https ? 'The page is served over HTTPS.' : 'The page is served over plain HTTP. Redirect to HTTPS.',
 	});
 	add({
 		id: 'sitemap',
 		group: 'Crawlability',
 		label: 'Sitemap available',
 		impact: 'medium',
-		status: sitemapOk ? 'pass' : 'warn',
-		detail: sitemapOk
-			? 'A sitemap was found.'
-			: 'No sitemap found at /sitemap.xml or in robots.txt. Add one so crawlers discover your pages.',
-		fix: sitemapOk
-			? undefined
-			: {
-					label: 'Add to robots.txt',
-					language: 'text',
-					code: `Sitemap: ${origin}/sitemap.xml`,
-				},
+		status: e.sitemap.status === 'yes' ? 'pass' : e.sitemap.status === 'no' ? 'warn' : 'unknown',
+		detail:
+			e.sitemap.status === 'yes'
+				? `A sitemap was found${e.sitemap.source === 'robots' ? ' (listed in robots.txt)' : ' at /sitemap.xml'}.`
+				: e.sitemap.status === 'no'
+					? 'No sitemap found at /sitemap.xml or in robots.txt. Add one so crawlers discover your pages.'
+					: 'Could not check for a sitemap (the request failed or timed out).',
+		fix:
+			e.sitemap.status === 'no'
+				? { label: 'Add to robots.txt', language: 'text', code: `Sitemap: ${e.origin}/sitemap.xml` }
+				: undefined,
 	});
 
 	// ── AI crawlers ──
-	if (!robotsOk) {
+	if (e.robots.status === 'unknown') {
+		add({
+			id: 'robots',
+			group: 'AI crawlers',
+			label: 'robots.txt does not block AI search bots',
+			impact: 'high',
+			status: 'unknown',
+			detail: 'Could not read robots.txt (the request failed or timed out), so AI bot access was not checked.',
+		});
+	} else if (e.robots.status === 'no') {
 		add({
 			id: 'robots',
 			group: 'AI crawlers',
@@ -283,24 +186,22 @@ export async function runTechnicalChecks(rawUrl: string): Promise<TechnicalRepor
 			detail: 'No robots.txt found, so nothing is blocked. (Adding one is still good practice.)',
 		});
 	} else {
-		const blockedAnswer = ANSWER_BOTS.filter((b) => blocksWholeSite(robots.groups, b));
-		const blockedTraining = TRAINING_BOTS.filter((b) => blocksWholeSite(robots.groups, b));
+		const blocked = e.robots.blockedAnswerBots;
+		const training = e.robots.blockedTrainingBots;
 		add({
 			id: 'robots',
 			group: 'AI crawlers',
 			label: 'robots.txt does not block AI search bots',
 			impact: 'high',
-			status: blockedAnswer.length ? 'fail' : 'pass',
-			detail: blockedAnswer.length
-				? `robots.txt blocks ${blockedAnswer.join(', ')}. These bots fetch pages to answer users, so blocking them keeps you out of AI answers.${
-						robots.groups.some((g) => g.agents.includes('*') && g.disallow.includes('/'))
-							? ' Your "User-agent: *" rule disallows the whole site.'
-							: ''
+			status: blocked.length ? 'fail' : 'pass',
+			detail: blocked.length
+				? `robots.txt blocks ${blocked.join(', ')}. These bots fetch pages to answer users, so blocking them keeps the site out of AI answers.${
+						e.robots.allBlocked ? ' The "User-agent: *" rule disallows the whole site.' : ''
 					}`
-				: blockedTraining.length
-					? `AI answer/search bots are allowed. Training bots blocked by choice: ${blockedTraining.join(', ')}.`
+				: training.length
+					? `AI answer and search bots are allowed. Training bots blocked by choice: ${training.join(', ')}.`
 					: 'AI answer and search bots are allowed.',
-			fix: blockedAnswer.length
+			fix: blocked.length
 				? {
 						label: 'Allow AI search bots in robots.txt',
 						language: 'text',
@@ -309,83 +210,60 @@ export async function runTechnicalChecks(rawUrl: string): Promise<TechnicalRepor
 				: undefined,
 		});
 	}
-
-	const llmsOk = !!llmsRes && llmsRes.ok && !/<html[\s>]/i.test(llmsRes.body.slice(0, 500));
-	const internalLinks: { text: string; href: string }[] = [];
-	const seen = new Set<string>();
-	$('nav a[href], header a[href]').each((_, el) => {
-		const text = $(el).text().replace(/\s+/g, ' ').trim();
-		const href = $(el).attr('href') ?? '';
-		if (!text || text.length > 40 || /^(#|mailto:|tel:|javascript:)/i.test(href)) return;
-		try {
-			const abs = new URL(href, origin);
-			if (abs.origin !== origin || seen.has(abs.pathname)) return;
-			seen.add(abs.pathname);
-			internalLinks.push({ text, href: abs.toString() });
-		} catch {
-			/* ignore */
-		}
-	});
 	add({
 		id: 'llms-txt',
 		group: 'AI crawlers',
 		label: 'llms.txt summary for AI assistants',
 		impact: 'low',
-		status: llmsOk ? 'pass' : 'warn',
-		detail: llmsOk
-			? 'An /llms.txt file was found.'
-			: 'No /llms.txt. This is an emerging convention and not yet confirmed to be used by the major AI engines, so treat it as optional and low impact — but it is cheap to add.',
-		fix: llmsOk
-			? undefined
-			: {
-					label: 'Create /llms.txt',
-					language: 'markdown',
-					code: buildLlmsTxt(name, metaDesc, internalLinks.slice(0, 8)),
-				},
+		status: e.llmsTxt.status === 'yes' ? 'pass' : e.llmsTxt.status === 'no' ? 'warn' : 'unknown',
+		detail:
+			e.llmsTxt.status === 'yes'
+				? 'An /llms.txt file was found.'
+				: e.llmsTxt.status === 'no'
+					? 'No /llms.txt. This is an emerging convention, not yet confirmed to be used by the major AI engines, so treat it as optional and low impact. It is cheap to add.'
+					: 'Could not check for /llms.txt (the request failed or timed out).',
+		fix:
+			e.llmsTxt.status === 'no'
+				? {
+						label: 'Create /llms.txt',
+						language: 'markdown',
+						code: buildLlmsTxt(e.name, e.metaDescription, e.navLinks.slice(0, 8)),
+					}
+				: undefined,
 	});
 
 	// ── Structured data ──
-	const types = new Set<string>();
-	let jsonLdErrors = 0;
-	$('script[type="application/ld+json"]').each((_, el) => {
-		try {
-			collectJsonLdTypes(JSON.parse($(el).contents().text()), types);
-		} catch {
-			jsonLdErrors++;
-		}
-	});
-	const hasBusinessType = [...types].some((t) => BUSINESS_TYPES.has(t));
-	const jsonLdFix = {
-		label: 'Add to <head>',
-		language: 'html',
-		code: buildJsonLd(name, origin, metaDesc),
-	};
+	const types = e.jsonLd.types;
 	add({
 		id: 'json-ld',
 		group: 'Structured data',
 		label: 'Schema.org JSON-LD describes the business',
 		impact: 'high',
-		status: hasBusinessType ? 'pass' : types.size ? 'warn' : 'fail',
-		detail: hasBusinessType
-			? `Found structured data: ${[...types].join(', ')}.`
-			: types.size
-				? `Found ${[...types].join(', ')} but no Organization/Product/Service type that says what the business is.`
-				: 'No JSON-LD structured data found. It is the clearest way to tell machines who you are and what you offer.',
-		fix: hasBusinessType ? undefined : jsonLdFix,
+		status: e.jsonLd.businessType ? 'pass' : types.length ? 'warn' : 'fail',
+		detail: e.jsonLd.businessType
+			? `Found structured data: ${types.join(', ')}.`
+			: types.length
+				? `Found ${types.join(', ')} but no Organization, LocalBusiness, Product or Service type that says what the business is.`
+				: e.jsonLd.blocks
+					? 'JSON-LD blocks were found but none could be read.'
+					: 'No JSON-LD structured data found. It is the clearest way to tell machines who you are and what you offer.',
+		fix: e.jsonLd.businessType
+			? undefined
+			: { label: 'Add to <head>', language: 'html', code: buildJsonLd(e.name, e.origin, e.metaDescription) },
 	});
-	if (jsonLdErrors) {
+	if (e.jsonLd.parseErrors) {
 		add({
 			id: 'json-ld-valid',
 			group: 'Structured data',
 			label: 'JSON-LD is valid JSON',
 			impact: 'medium',
 			status: 'fail',
-			detail: `${jsonLdErrors} JSON-LD block${jsonLdErrors > 1 ? 's' : ''} could not be parsed. Invalid JSON is ignored by crawlers.`,
+			detail: `${e.jsonLd.parseErrors} JSON-LD block${e.jsonLd.parseErrors > 1 ? 's' : ''} could not be parsed. Invalid JSON is ignored by crawlers.`,
 		});
 	}
 
 	// ── Page basics ──
-	const titleLen = title.length;
+	const titleLen = e.title.length;
 	add({
 		id: 'title',
 		group: 'Page basics',
@@ -394,104 +272,101 @@ export async function runTechnicalChecks(rawUrl: string): Promise<TechnicalRepor
 		status: !titleLen ? 'fail' : titleLen < 15 || titleLen > 65 ? 'warn' : 'pass',
 		detail: !titleLen
 			? 'No <title> found.'
-			: `"${title}" (${titleLen} characters). ${titleLen < 15 ? 'Too short to say what you do.' : titleLen > 65 ? 'May be truncated in results (aim for 15–65).' : 'Good length.'}`,
+			: `"${e.title}" (${titleLen} characters). ${titleLen < 15 ? 'Too short to say what you do.' : titleLen > 65 ? 'May be truncated in results (aim for 15-65).' : 'Good length.'}`,
 	});
+	const md = e.metaDescription;
 	add({
 		id: 'meta-description',
 		group: 'Page basics',
 		label: 'Meta description explains the offer',
 		impact: 'high',
-		status: !metaDesc ? 'fail' : metaDesc.length < 70 || metaDesc.length > 170 ? 'warn' : 'pass',
-		detail: !metaDesc
+		status: !md ? 'fail' : md.length < 70 || md.length > 170 ? 'warn' : 'pass',
+		detail: !md
 			? 'No meta description. AI and search engines will pick random text instead.'
-			: `${metaDesc.length} characters. ${metaDesc.length < 70 ? 'Too short to be specific.' : metaDesc.length > 170 ? 'Likely truncated (aim for 70–170).' : 'Good length.'}`,
-		fix: metaDesc
+			: `${md.length} characters. ${md.length < 70 ? 'Too short to be specific.' : md.length > 170 ? 'Likely truncated (aim for 70-170).' : 'Good length.'}`,
+		fix: md
 			? undefined
 			: {
 					label: 'Add to <head>',
 					language: 'html',
-					code: '<meta name="description" content="[What you do] for [who it is for] — [main result]. Keep it 70–160 characters.">',
+					code: '<meta name="description" content="[What you do] for [who it is for]: [main result]. Keep it 70-160 characters.">',
 				},
 	});
-	const h1Count = $('h1').length;
 	add({
 		id: 'h1',
 		group: 'Page basics',
 		label: 'Exactly one H1',
 		impact: 'medium',
-		status: h1Count === 1 ? 'pass' : 'fail',
+		status: e.h1s.length === 1 ? 'pass' : 'fail',
 		detail:
-			h1Count === 1
-				? `H1: "${$('h1').first().text().replace(/\s+/g, ' ').trim().slice(0, 100)}"`
-				: h1Count === 0
+			e.h1s.length === 1
+				? `H1: "${e.h1s[0].slice(0, 100)}"`
+				: e.h1s.length === 0
 					? 'No H1 found. Add one headline that states what you do.'
-					: `${h1Count} H1 tags found. Use one H1 and H2s for sections.`,
+					: `${e.h1s.length} H1 tags found. Use one H1 and H2s for sections.`,
 	});
 	add({
 		id: 'h2',
 		group: 'Page basics',
 		label: 'Sections use H2 headings',
 		impact: 'low',
-		status: $('h2').length >= 2 ? 'pass' : 'warn',
+		status: e.h2s.length >= 2 ? 'pass' : 'warn',
 		detail:
-			$('h2').length >= 2
-				? `${$('h2').length} H2 headings give the page structure.`
+			e.h2s.length >= 2
+				? `${e.h2s.length} H2 headings give the page structure.`
 				: 'Fewer than 2 H2 headings. Break the page into labelled sections so readers and crawlers can scan it.',
 	});
-	const canonical = $('link[rel="canonical"]').attr('href');
 	add({
 		id: 'canonical',
 		group: 'Page basics',
 		label: 'Canonical URL set',
 		impact: 'low',
-		status: canonical ? 'pass' : 'warn',
-		detail: canonical ? `Canonical: ${canonical}` : 'No canonical link. Add one to avoid duplicate-URL confusion.',
-		fix: canonical
+		status: e.canonical ? 'pass' : 'warn',
+		detail: e.canonical ? `Canonical: ${e.canonical}` : 'No canonical link. Add one to avoid duplicate-URL confusion.',
+		fix: e.canonical
 			? undefined
-			: {
-					label: 'Add to <head>',
-					language: 'html',
-					code: `<link rel="canonical" href="${finalUrl.origin}${finalUrl.pathname}">`,
-				},
+			: { label: 'Add to <head>', language: 'html', code: `<link rel="canonical" href="${final.origin}${final.pathname}">` },
 	});
+
+	// ── Accessibility (only what can be measured from the HTML) ──
 	add({
 		id: 'lang',
-		group: 'Page basics',
+		group: 'Accessibility',
 		label: 'Page language declared',
 		impact: 'low',
-		status: $('html').attr('lang') ? 'pass' : 'warn',
-		detail: $('html').attr('lang')
-			? `lang="${$('html').attr('lang')}"`
-			: 'No lang attribute on <html>.',
-		fix: $('html').attr('lang')
-			? undefined
-			: { label: 'Update your <html> tag', language: 'html', code: '<html lang="en">' },
+		status: e.lang ? 'pass' : 'warn',
+		detail: e.lang
+			? `lang="${e.lang}"`
+			: 'No lang attribute on <html>. Screen readers use it to pick the right pronunciation.',
+		fix: e.lang ? undefined : { label: 'Update your <html> tag', language: 'html', code: '<html lang="en">' },
 	});
 	add({
 		id: 'viewport',
-		group: 'Page basics',
+		group: 'Accessibility',
 		label: 'Mobile viewport set',
 		impact: 'medium',
-		status: $('meta[name="viewport"]').length ? 'pass' : 'fail',
-		detail: $('meta[name="viewport"]').length
-			? 'Viewport meta tag present.'
-			: 'No viewport meta tag; the page may render badly on phones.',
-		fix: $('meta[name="viewport"]').length
+		status: e.viewport ? 'pass' : 'fail',
+		detail: e.viewport ? 'Viewport meta tag present.' : 'No viewport meta tag; the page may render badly on phones.',
+		fix: e.viewport
 			? undefined
-			: {
-					label: 'Add to <head>',
-					language: 'html',
-					code: '<meta name="viewport" content="width=device-width, initial-scale=1">',
-				},
+			: { label: 'Add to <head>', language: 'html', code: '<meta name="viewport" content="width=device-width, initial-scale=1">' },
 	});
+	if (e.images.total > 0) {
+		add({
+			id: 'img-alt',
+			group: 'Accessibility',
+			label: 'Images have alt text',
+			impact: 'medium',
+			status: e.images.missingAlt === 0 ? 'pass' : e.images.missingAlt / e.images.total <= 0.2 ? 'warn' : 'fail',
+			detail:
+				e.images.missingAlt === 0
+					? `All ${e.images.total} images have an alt attribute.`
+					: `${e.images.missingAlt} of ${e.images.total} images have no alt attribute, so screen readers and crawlers cannot tell what they show. Use alt="" for purely decorative images.`,
+		});
+	}
 
 	// ── Sharing ──
-	const og = {
-		title: $('meta[property="og:title"]').attr('content'),
-		description: $('meta[property="og:description"]').attr('content'),
-		image: $('meta[property="og:image"]').attr('content'),
-	};
-	const ogMissing = (Object.keys(og) as (keyof typeof og)[]).filter((k) => !og[k]);
+	const ogMissing = (['title', 'description', 'image'] as const).filter((k) => !e.og[k]);
 	add({
 		id: 'open-graph',
 		group: 'Sharing',
@@ -501,37 +376,55 @@ export async function runTechnicalChecks(rawUrl: string): Promise<TechnicalRepor
 		detail:
 			ogMissing.length === 0
 				? 'og:title, og:description and og:image are set.'
-				: `Missing: ${ogMissing.map((k) => 'og:' + k).join(', ')}. Links to your site will look bare when shared.`,
+				: `Missing: ${ogMissing.map((k) => 'og:' + k).join(', ')}. Links to the site will look bare when shared.`,
 		fix: ogMissing.length
 			? {
 					label: 'Add to <head>',
 					language: 'html',
 					code: [
-						`<meta property="og:title" content=${attr(title || name)}>`,
-						`<meta property="og:description" content=${attr(metaDesc || 'What you do and who it is for')}>`,
-						`<meta property="og:image" content="${origin}/og-image.png">`,
-						`<meta property="og:url" content="${finalUrl.origin}${finalUrl.pathname}">`,
+						`<meta property="og:title" content=${attr(e.title || e.name)}>`,
+						`<meta property="og:description" content=${attr(e.metaDescription || 'What you do and who it is for')}>`,
+						`<meta property="og:image" content="${e.origin}/og-image.png">`,
+						`<meta property="og:url" content="${final.origin}${final.pathname}">`,
 					].join('\n'),
 				}
 			: undefined,
 	});
 
-	// ── Score ──
-	const weight: Record<CheckImpact, number> = { high: 3, medium: 2, low: 1 };
-	const value: Record<CheckStatus, number> = { pass: 1, warn: 0.5, fail: 0 };
-	const total = checks.reduce((a, c) => a + weight[c.impact], 0);
-	const got = checks.reduce((a, c) => a + weight[c.impact] * value[c.status], 0);
-	const counts = {
-		pass: checks.filter((c) => c.status === 'pass').length,
-		warn: checks.filter((c) => c.status === 'warn').length,
-		fail: checks.filter((c) => c.status === 'fail').length,
-	};
+	return checks;
+}
 
+const WEIGHT: Record<CheckImpact, number> = { high: 3, medium: 2, low: 1 };
+const VALUE: Record<Exclude<CheckStatus, 'unknown'>, number> = { pass: 1, warn: 0.5, fail: 0 };
+
+/** Weighted score over the checks that could run ('unknown' excluded). */
+export function technicalScore(checks: TechnicalCheck[]): number {
+	const known = checks.filter((c) => c.status !== 'unknown');
+	const total = known.reduce((a, c) => a + WEIGHT[c.impact], 0);
+	if (total === 0) return 0;
+	const got = known.reduce((a, c) => a + WEIGHT[c.impact] * VALUE[c.status as Exclude<CheckStatus, 'unknown'>], 0);
+	return Math.round((got / total) * 100);
+}
+
+export function technicalReportFromEvidence(url: string, e: SiteEvidence): TechnicalReport {
+	const checks = checksFromEvidence(e);
+	const count = (s: CheckStatus) => checks.filter((c) => c.status === s).length;
 	return {
-		url: rawUrl,
-		finalUrl: page.finalUrl,
-		score: Math.round((got / total) * 100),
-		counts,
+		url,
+		finalUrl: e.finalUrl,
+		score: technicalScore(checks),
+		counts: { pass: count('pass'), warn: count('warn'), fail: count('fail'), unknown: count('unknown') },
 		checks,
 	};
+}
+
+/** Fetch the page and run the checks (live checks on the report page). */
+export async function runTechnicalChecks(rawUrl: string): Promise<TechnicalReport> {
+	const page = await safeFetch(rawUrl, {
+		timeoutMs: 10_000,
+		maxBytes: 1_500_000,
+		headers: { 'User-Agent': SCAN_USER_AGENT, Accept: 'text/html' },
+	});
+	const evidence = await gatherSiteEvidence(page.body, { requestedUrl: rawUrl, finalUrl: page.finalUrl });
+	return technicalReportFromEvidence(rawUrl, evidence);
 }

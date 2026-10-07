@@ -1,74 +1,84 @@
 // scripts/eval/run.ts
-// Score stability eval: how much do AriClear's scores move when the SAME page
-// is scored several times?
+// Scoring eval for scoring v2 (docs/architecture/SCORING-ENGINE.md).
 //
-// For each URL in golden-urls.json:
-//   1. fetch the page once (same fetch as a real scan),
-//   2. score that exact HTML N times with the production prompt and model
-//      (lib/analysis/runScan -> modelReport), so page changes between runs
-//      cannot blur the result,
-//   3. run the deterministic technical checks once,
-//   4. report mean, standard deviation (sample, n-1), min, max and range for
-//      clarity, AI-SEO and overall, and flag any score where a run lands more
-//      than THRESHOLD points from the mean ("unstable").
+// Measures three things:
+//   * repeatability: the same page assessed N times. Scores are computed by
+//     the rubric in code, so only the model's criterion ratings can move.
+//     Reports mean, standard deviation (n-1), range per pillar, and flags a
+//     run more than THRESHOLD points from the mean ("unstable").
+//   * accuracy: each pillar's mean score against a labelled tier
+//     (high >= 65, mid 40-64, low <= 39).
+//   * discrimination: do better pages score higher? The share of correctly
+//     ordered pairs of sites with different labels, and the gap between the
+//     mean of "high" and "low" sites.
 //
-// Usage (from the repo root):
-//   pnpm eval                       # all 30 URLs, 3 runs each
-//   pnpm eval --n=5                 # 5 runs each
-//   pnpm eval --only=stripe,ibm     # URLs containing any of these
-//   pnpm eval --dry-run             # fetch + technical checks only, no model calls
-//   pnpm eval --threshold=5 --concurrency=3
-//   pnpm eval --mode=combined       # the two-model report (GPT + Claude, merged)
+// Two sets:
+//   --set=fixtures  labelled HTML pages in tests/fixtures/sites (labels.json),
+//                   scored offline: no page fetch, fixture robots/sitemap.
+//   --set=golden    live sites in scripts/eval/golden-urls.json (fetched once).
 //
-// --mode=gpt (default) scores with gpt-4o-mini alone: one call per run.
-// --mode=combined runs the production two-model report (combinedReport):
-// a GPT review, a Claude review and a Claude merge per run, and also records
-// each reviewer's own scores, so GPT and Claude stability can be compared.
-// It costs far more (roughly $0.20-0.30 per run) and takes 1-2 min per run.
+// Usage (repo root):
+//   pnpm eval --set=fixtures            # 6 labelled fixtures x 3 runs (gpt-4o-mini)
+//   pnpm eval --set=golden --only=ariclear,stripe --n=3
+//   pnpm eval --set=golden --dry-run    # fetch + deterministic part only
+//   pnpm eval --mode=combined           # two-model assessment (GPT + Claude)
 //
-// Needs OPENAI_API_KEY, and ANTHROPIC_API_KEY for --mode=combined (read from
-// .env by the pnpm script).
-// Results are written to scripts/eval/results/<timestamp>.json (gitignored).
+// Needs OPENAI_API_KEY (and ANTHROPIC_API_KEY for --mode=combined); the pnpm
+// script reads them from .env. Results: scripts/eval/results/<time>.json
+// (gitignored). Costs money: gpt-4o-mini is about $0.002 per run;
+// --mode=combined about $0.20-0.30 per run.
+//
+// Do not tune the rubric to make one site land in a tier: change the rubric
+// only when the level descriptions are wrong for a whole class of pages.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { combinedReport, fetchPage, modelReport, ScanError } from '@/lib/analysis/runScan';
-import type { AnalyzeModelReport } from '@/lib/analysis/scanRow';
-import type { ReviewScores } from '@/lib/analysis/combineReports';
-import { runTechnicalChecks } from '@/lib/analysis/technicalChecks';
+import {
+	analysisFor,
+	combinedAssessment,
+	fetchPageResult,
+	modelAssessment,
+	preparePage,
+	preparePageWithEvidence,
+	ScanError,
+	type PreparedPage,
+} from '@/lib/analysis/runScan';
+import { evidenceFromHtml, type SiteEvidence, type Tri } from '@/lib/analysis/siteEvidence';
+import type { ScanAnalysis } from '@/lib/analysis/scanRow';
 
 type Tier = 'low' | 'mid' | 'high';
-type GoldenUrl = { url: string; category: string; expect: Tier; note?: string };
+type Pillar = 'human' | 'ai';
+type Target = {
+	name: string;
+	url: string;
+	kind: string;
+	expect: { human?: Tier; ai?: Tier; overall?: Tier };
+	load: () => Promise<PreparedPage>;
+};
 type Run = {
-	clarity: number;
+	human: number;
 	ai: number;
 	overall: number;
+	technical: number;
+	criteria: Record<string, number>;
+	issues: number;
+	removed: ScanAnalysis['review']['removed'];
 	firstIssue: string | null;
-	/** --mode=combined: each reviewer's own scores, and whether the merge ran. */
-	reviews?: { gpt?: ReviewScores; claude?: ReviewScores };
-	merged?: boolean;
 };
-type Stats = {
-	mean: number;
-	sd: number;
-	min: number;
-	max: number;
-	range: number;
-	/** Largest distance of any run from the mean. */
-	maxDev: number;
-};
+type Stats = { mean: number; sd: number; min: number; max: number; range: number; maxDev: number };
 type Result = {
+	name: string;
 	url: string;
-	category: string;
-	expect: Tier;
+	kind: string;
+	expect: Target['expect'];
 	status: 'ok' | 'fetch_failed' | 'model_failed' | 'dry_run';
 	error?: string;
-	technical: number | null;
+	deterministic?: { technical: number; aiDeterministicPoints: number };
 	runs: Run[];
-	stats?: { clarity: Stats; ai: Stats; overall: Stats };
-	unstable: Array<'clarity' | 'ai' | 'overall'>;
-	tier?: Tier;
+	stats?: { human: Stats; ai: Stats; overall: Stats };
+	unstable: Array<'human' | 'ai' | 'overall'>;
+	tiers?: { human: Tier; ai: Tier; overall: Tier };
 };
 
 // ─── args ──────────────────────────────────────────────────────────────────
@@ -84,12 +94,14 @@ const THRESHOLD = Number(arg('threshold')) || 5;
 const CONCURRENCY = Math.max(1, Number(arg('concurrency')) || 3);
 const DRY_RUN = arg('dry-run') === 'true';
 const MODE = arg('mode') === 'combined' ? 'combined' : 'gpt';
+const SET = arg('set') === 'golden' ? 'golden' : 'fixtures';
 const ONLY = arg('only')
 	?.split(',')
 	.map((s) => s.trim().toLowerCase())
 	.filter(Boolean);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..', '..');
 
 // ─── stats ─────────────────────────────────────────────────────────────────
 
@@ -111,35 +123,82 @@ function stats(xs: number[]): Stats {
 	};
 }
 
-function tierOf(score: number): Tier {
-	return score >= 65 ? 'high' : score >= 40 ? 'mid' : 'low';
+const tierOf = (score: number): Tier => (score >= 65 ? 'high' : score >= 40 ? 'mid' : 'low');
+const TIER_RANK: Record<Tier, number> = { low: 0, mid: 1, high: 2 };
+
+// ─── targets ───────────────────────────────────────────────────────────────
+
+function fixtureTargets(): Target[] {
+	const dir = path.join(root, 'tests', 'fixtures', 'sites');
+	const labels = JSON.parse(readFileSync(path.join(dir, 'labels.json'), 'utf8')) as {
+		sites: Array<{
+			file: string;
+			url: string;
+			kind: string;
+			expect: { human: Tier; ai: Tier };
+			side: { robots: Tri; sitemap: Tri; llms: Tri };
+		}>;
+	};
+	return labels.sites.map((s) => ({
+		name: s.file.replace(/\.html$/, ''),
+		url: s.url,
+		kind: s.kind,
+		expect: s.expect,
+		load: async () => {
+			const html = readFileSync(path.join(dir, s.file), 'utf8');
+			return preparePageWithEvidence(s.url, html, fixtureEvidence(html, s.url, s.side));
+		},
+	}));
 }
 
-// ─── one URL ───────────────────────────────────────────────────────────────
+/** Evidence for an offline fixture: HTML facts plus labelled side files. */
+export function fixtureEvidence(html: string, url: string, side: { robots: Tri; sitemap: Tri; llms: Tri }): SiteEvidence {
+	const base = evidenceFromHtml(html, { requestedUrl: url, finalUrl: url });
+	return {
+		...base,
+		robots: { status: side.robots, blockedAnswerBots: [], blockedTrainingBots: [], allBlocked: false, sitemaps: [] },
+		sitemap: { status: side.sitemap, source: side.sitemap === 'yes' ? 'sitemap.xml' : null },
+		llmsTxt: { status: side.llms },
+	};
+}
+
+function goldenTargets(): Target[] {
+	const golden = JSON.parse(readFileSync(path.join(here, 'golden-urls.json'), 'utf8')) as {
+		urls: Array<{ url: string; category: string; expect: Tier }>;
+	};
+	return golden.urls.map((g) => ({
+		name: new URL(g.url).hostname.replace(/^www\./, ''),
+		url: g.url,
+		kind: g.category,
+		expect: { overall: g.expect },
+		load: async () => {
+			const f = await fetchPageResult(g.url);
+			return preparePage(g.url, f.body, f.finalUrl);
+		},
+	}));
+}
+
+// ─── one target ────────────────────────────────────────────────────────────
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function scoreOnce(url: string, html: string): Promise<Run> {
+async function assessOnce(page: PreparedPage): Promise<Run> {
 	for (let attempt = 0; ; attempt++) {
 		try {
-			let r: AnalyzeModelReport;
-			let extra: Pick<Run, 'reviews' | 'merged'> = {};
-			if (MODE === 'combined') {
-				const c = await combinedReport(url, html);
-				r = c.report;
-				extra = { reviews: c.reviews, merged: c.merged };
-			} else {
-				r = await modelReport(url, html);
-			}
-			const clarity = r.human.clarityScore;
-			const ai = r.ai.aiSeoScore;
-			const issues = r.human.topIssues as Array<{ issue?: string }>;
+			const assessment =
+				MODE === 'combined'
+					? await combinedAssessment(page)
+					: await modelAssessment(page).then((r) => ({ text: r, reviews: [r] }));
+			const a = analysisFor(page, assessment);
 			return {
-				clarity,
-				ai,
-				overall: Math.round((clarity + ai) / 2), // same formula as the app
-				firstIssue: issues[0]?.issue ?? null,
-				...extra,
+				human: a.scores.human,
+				ai: a.scores.ai,
+				overall: a.scores.overall,
+				technical: a.scores.technical,
+				criteria: Object.fromEntries([...a.breakdown.human, ...a.breakdown.ai].map((c) => [c.id, c.earned])),
+				issues: a.issues.length,
+				removed: a.review.removed,
+				firstIssue: a.issues[0]?.issue ?? null,
 			};
 		} catch (err) {
 			if (err instanceof ScanError && err.kind === 'rate_limited' && attempt < 3) {
@@ -151,48 +210,99 @@ async function scoreOnce(url: string, html: string): Promise<Run> {
 	}
 }
 
-async function evalUrl(g: GoldenUrl): Promise<Result> {
-	const base: Result = {
-		url: g.url,
-		category: g.category,
-		expect: g.expect,
-		status: 'ok',
-		technical: null,
-		runs: [],
-		unstable: [],
-	};
+async function evalTarget(t: Target): Promise<Result> {
+	const base: Result = { name: t.name, url: t.url, kind: t.kind, expect: t.expect, status: 'ok', runs: [], unstable: [] };
 
-	let html: string;
+	let page: PreparedPage;
 	try {
-		html = await fetchPage(g.url);
+		page = await t.load();
 	} catch (err) {
 		return { ...base, status: 'fetch_failed', error: (err as Error).message };
 	}
-
-	try {
-		base.technical = (await runTechnicalChecks(g.url)).score;
-	} catch {
-		base.technical = null;
-	}
-
+	// The deterministic part needs no model: score with no reviews.
+	const det = analysisFor(page, { text: emptyAssessment(), reviews: [] });
+	base.deterministic = {
+		technical: det.scores.technical,
+		aiDeterministicPoints: round1(det.breakdown.ai.filter((c) => c.method === 'deterministic').reduce((a, c) => a + c.earned, 0)),
+	};
 	if (DRY_RUN) return { ...base, status: 'dry_run' };
 
 	try {
-		for (let i = 0; i < N; i++) base.runs.push(await scoreOnce(g.url, html));
+		for (let i = 0; i < N; i++) base.runs.push(await assessOnce(page));
 	} catch (err) {
 		return { ...base, status: 'model_failed', error: (err as Error).message };
 	}
 
 	const s = {
-		clarity: stats(base.runs.map((r) => r.clarity)),
+		human: stats(base.runs.map((r) => r.human)),
 		ai: stats(base.runs.map((r) => r.ai)),
 		overall: stats(base.runs.map((r) => r.overall)),
 	};
 	return {
 		...base,
 		stats: s,
-		unstable: (['clarity', 'ai', 'overall'] as const).filter((k) => s[k].maxDev > THRESHOLD),
-		tier: tierOf(s.overall.mean),
+		unstable: (['human', 'ai', 'overall'] as const).filter((k) => s[k].maxDev > THRESHOLD),
+		tiers: { human: tierOf(s.human.mean), ai: tierOf(s.ai.mean), overall: tierOf(s.overall.mean) },
+	};
+}
+
+function emptyAssessment() {
+	return {
+		human: { whatItSeemsLike: '', oneSentenceValueProp: '', bestGuessAudience: '', confusions: [] },
+		ai: { aiSummary: '', indexerRead: '', missingKeywords: [] },
+		criteria: {} as never,
+		issues: [],
+		copy: { suggestedHeadline: '', suggestedSubheadline: '', suggestedCTA: '' },
+		plan: { nextSteps: [] },
+		prompts: { aiSeoPrompt: '' },
+	};
+}
+
+// ─── metrics ───────────────────────────────────────────────────────────────
+
+/** Accuracy: share of labelled pillar scores whose mean lands in the labelled tier. */
+function accuracy(results: Result[]) {
+	let hits = 0;
+	let total = 0;
+	const misses: string[] = [];
+	for (const r of results) {
+		if (!r.tiers) continue;
+		for (const k of ['human', 'ai', 'overall'] as const) {
+			const want = r.expect[k];
+			if (!want) continue;
+			total++;
+			if (r.tiers[k] === want) hits++;
+			else misses.push(`${r.name} ${k}: ${r.tiers[k]} (${r.stats![k].mean}), expected ${want}`);
+		}
+	}
+	return { hits, total, rate: total ? round1((hits / total) * 100) : 0, misses };
+}
+
+/** Discrimination per pillar: correctly ordered pairs, and high-low gap. */
+function discrimination(results: Result[], k: Pillar | 'overall') {
+	const rows = results.filter((r) => r.stats && r.expect[k]);
+	let ordered = 0;
+	let pairs = 0;
+	for (const a of rows) {
+		for (const b of rows) {
+			if (TIER_RANK[a.expect[k]!] <= TIER_RANK[b.expect[k]!]) continue;
+			pairs++;
+			if (a.stats![k].mean > b.stats![k].mean) ordered++;
+		}
+	}
+	const mean = (t: Tier) => {
+		const xs = rows.filter((r) => r.expect[k] === t).map((r) => r.stats![k].mean);
+		return xs.length ? round1(xs.reduce((x, y) => x + y, 0) / xs.length) : null;
+	};
+	const hi = mean('high');
+	const lo = mean('low');
+	return {
+		pairs,
+		orderedPct: pairs ? round1((ordered / pairs) * 100) : null,
+		highMean: hi,
+		midMean: mean('mid'),
+		lowMean: lo,
+		gap: hi !== null && lo !== null ? round1(hi - lo) : null,
 	};
 }
 
@@ -200,126 +310,83 @@ async function evalUrl(g: GoldenUrl): Promise<Result> {
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
 const lpad = (s: string | number, n: number) => String(s).padStart(n);
-
-function cell(st: Stats | undefined): string {
-	if (!st) return lpad('—', 18);
-	return lpad(`${st.mean} ±${st.sd} [${st.min}-${st.max}]`, 18);
-}
+const cell = (st: Stats | undefined) => lpad(st ? `${st.mean} ±${st.sd} [${st.min}-${st.max}]` : '-', 20);
 
 function printReport(results: Result[]) {
-	const host = (u: string) => new URL(u).hostname.replace(/^www\./, '');
-	console.log(
-		`\n${pad('site', 22)}${lpad('clarity', 18)}${lpad('ai-seo', 18)}${lpad('overall', 18)}${lpad('tech', 6)}  tier      flags`,
-	);
-	console.log('─'.repeat(118));
+	console.log(`\n${pad('site', 26)}${lpad('human', 20)}${lpad('ai', 20)}${lpad('overall', 20)}${lpad('tech', 6)}  flags`);
+	console.log('-'.repeat(120));
 	for (const r of results) {
 		const flags: string[] = [];
 		if (r.status !== 'ok' && r.status !== 'dry_run') flags.push(`${r.status}: ${r.error}`);
 		if (r.unstable.length) flags.push(`UNSTABLE ${r.unstable.join(',')}`);
-		if (r.tier && r.tier !== r.expect) flags.push(`expected ${r.expect}`);
+		if (r.tiers) {
+			for (const k of ['human', 'ai', 'overall'] as const) {
+				if (r.expect[k] && r.tiers[k] !== r.expect[k]) flags.push(`${k} ${r.tiers[k]}≠${r.expect[k]}`);
+			}
+		}
 		console.log(
-			`${pad(host(r.url), 22)}${cell(r.stats?.clarity)}${cell(r.stats?.ai)}${cell(r.stats?.overall)}` +
-				`${lpad(r.technical ?? '—', 6)}  ${pad(r.tier ?? '—', 8)}  ${flags.join('; ')}`,
+			`${pad(r.name, 26)}${cell(r.stats?.human)}${cell(r.stats?.ai)}${cell(r.stats?.overall)}` +
+				`${lpad(r.deterministic?.technical ?? '-', 6)}  ${flags.join('; ')}`,
 		);
 	}
-
+	console.log('-'.repeat(120));
+	if (DRY_RUN) return;
 	const scored = results.filter((r) => r.stats);
-	const failed = results.filter((r) => r.status === 'fetch_failed' || r.status === 'model_failed');
-	console.log('─'.repeat(118));
-	if (DRY_RUN) {
-		console.log(`dry run: ${results.length - failed.length} reachable, ${failed.length} failed`);
-		return;
-	}
-	const avg = (k: 'clarity' | 'ai' | 'overall') =>
+	const avg = (k: 'human' | 'ai' | 'overall') =>
 		scored.length ? round1(scored.reduce((a, r) => a + r.stats![k].sd, 0) / scored.length) : 0;
-	const worst = (k: 'clarity' | 'ai' | 'overall') =>
-		scored.reduce((m, r) => Math.max(m, r.stats![k].range), 0);
-	const unstable = scored.filter((r) => r.unstable.length);
-	const offTier = scored.filter((r) => r.tier !== r.expect);
+	const worst = (k: 'human' | 'ai' | 'overall') => scored.reduce((m, r) => Math.max(m, r.stats![k].range), 0);
+	const acc = accuracy(results);
 	console.log(
-		`${scored.length} scored x ${N} runs, ${failed.length} failed\n` +
-			`mean sd   clarity ${avg('clarity')}  ai ${avg('ai')}  overall ${avg('overall')}\n` +
-			`max range clarity ${worst('clarity')}  ai ${worst('ai')}  overall ${worst('overall')}\n` +
-			`unstable (a run > ±${THRESHOLD} from the mean): ${unstable.length}` +
-			(unstable.length ? ` — ${unstable.map((r) => host(r.url)).join(', ')}` : '') +
-			`\noff expected tier: ${offTier.length}` +
-			(offTier.length
-				? ` — ${offTier.map((r) => `${host(r.url)} (${r.tier}, expected ${r.expect})`).join(', ')}`
-				: ''),
+		`${scored.length} scored x ${N} runs (${MODE})\n` +
+			`repeatability  mean sd: human ${avg('human')}  ai ${avg('ai')}  overall ${avg('overall')}\n` +
+			`               max range: human ${worst('human')}  ai ${worst('ai')}  overall ${worst('overall')}\n` +
+			`accuracy       ${acc.hits}/${acc.total} labelled tiers (${acc.rate}%)` +
+			(acc.misses.length ? `\n               misses: ${acc.misses.join('; ')}` : ''),
 	);
-
-	if (MODE === 'combined') printReviewerComparison(scored, host);
-}
-
-/** --mode=combined: how stable is each reviewer on its own, and how far apart are they? */
-function printReviewerComparison(scored: Result[], host: (u: string) => string) {
-	const sdOf = (xs: number[]) => (xs.length > 1 ? stats(xs).sd : 0);
-	const rows = scored.map((r) => {
-		const g = r.runs.flatMap((x) => (x.reviews?.gpt ? [x.reviews.gpt] : []));
-		const c = r.runs.flatMap((x) => (x.reviews?.claude ? [x.reviews.claude] : []));
-		const mean = (xs: number[]) => (xs.length ? round1(xs.reduce((a, b) => a + b, 0) / xs.length) : NaN);
-		const overall = (s: ReviewScores[]) => s.map((x) => (x.clarity + x.ai) / 2);
-		return {
-			site: host(r.url),
-			gpt: mean(overall(g)),
-			claude: mean(overall(c)),
-			gptSd: sdOf(overall(g)),
-			claudeSd: sdOf(overall(c)),
-			merged: r.runs.filter((x) => x.merged).length,
-		};
-	});
-	console.log(`\n${pad('site', 22)}${lpad('gpt overall', 14)}${lpad('claude overall', 16)}${lpad('gap', 6)}  merged`);
-	for (const x of rows) {
-		const gap = Number.isNaN(x.gpt) || Number.isNaN(x.claude) ? '—' : round1(Math.abs(x.gpt - x.claude));
+	for (const k of ['human', 'ai', 'overall'] as const) {
+		const d = discrimination(results, k);
+		if (!d.pairs) continue;
 		console.log(
-			`${pad(x.site, 22)}${lpad(`${x.gpt} ±${x.gptSd}`, 14)}${lpad(`${x.claude} ±${x.claudeSd}`, 16)}${lpad(gap, 6)}  ${x.merged}/${N}`,
+			`discrimination ${pad(k, 8)} ordered pairs ${d.orderedPct}% of ${d.pairs}; means high ${d.highMean ?? '-'} / mid ${d.midMean ?? '-'} / low ${d.lowMean ?? '-'}; high-low gap ${d.gap ?? '-'}`,
 		);
 	}
-	const avg = (xs: number[]) => (xs.length ? round1(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
+	const removed = scored.flatMap((r) => r.runs.map((x) => x.removed));
+	const sum = (k: keyof ScanAnalysis['review']['removed']) => removed.reduce((a, x) => a + x[k], 0);
 	console.log(
-		`mean sd of overall   gpt ${avg(rows.map((x) => x.gptSd))}  claude ${avg(rows.map((x) => x.claudeSd))}\n` +
-			`mean gpt-claude gap  ${avg(rows.filter((x) => !Number.isNaN(x.gpt) && !Number.isNaN(x.claude)).map((x) => Math.abs(x.gpt - x.claude)))}`,
+		`evidence rules over ${removed.length} runs: unverified quotes removed ${sum('unverifiedQuotes')}, absence claims dropped ${sum('absenceClaims')}, "missing" keywords found on page ${sum('keywordsOnPage')}`,
 	);
 }
 
 // ─── main ──────────────────────────────────────────────────────────────────
 
 async function main() {
-	const golden = JSON.parse(readFileSync(path.join(here, 'golden-urls.json'), 'utf8')) as {
-		urls: GoldenUrl[];
-	};
-	const urls = ONLY
-		? golden.urls.filter((g) => ONLY.some((o) => g.url.toLowerCase().includes(o)))
-		: golden.urls;
-	if (!urls.length) throw new Error('No URLs match --only');
-
+	const all = SET === 'golden' ? goldenTargets() : fixtureTargets();
+	const targets = ONLY ? all.filter((t) => ONLY.some((o) => `${t.name} ${t.url}`.toLowerCase().includes(o))) : all;
+	if (!targets.length) throw new Error('No targets match --only');
 	if (!DRY_RUN && !process.env.OPENAI_API_KEY) {
 		throw new Error('OPENAI_API_KEY is not set (the pnpm script reads it from .env).');
 	}
 	if (!DRY_RUN && MODE === 'combined' && !process.env.ANTHROPIC_API_KEY) {
 		throw new Error('ANTHROPIC_API_KEY is not set (needed for --mode=combined).');
 	}
-
 	console.log(
 		DRY_RUN
-			? `Dry run: fetching ${urls.length} URLs, no model calls.`
-			: MODE === 'combined'
-				? `Scoring ${urls.length} URLs x ${N} runs with the two-model report (3 calls per run).`
-				: `Scoring ${urls.length} URLs x ${N} runs = ${urls.length * N} model calls (gpt-4o-mini).`,
+			? `Dry run (${SET}): ${targets.length} targets, deterministic part only.`
+			: `Scoring ${targets.length} ${SET} targets x ${N} runs (${MODE}).`,
 	);
 
-	const results: Result[] = new Array(urls.length);
+	const results: Result[] = new Array(targets.length);
 	let next = 0;
 	let done = 0;
 	const worker = async () => {
-		while (next < urls.length) {
+		while (next < targets.length) {
 			const i = next++;
-			results[i] = await evalUrl(urls[i]);
+			results[i] = await evalTarget(targets[i]);
 			done++;
-			process.stdout.write(`\r${done}/${urls.length} done`);
+			process.stdout.write(`\r${done}/${targets.length} done`);
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(CONCURRENCY, urls.length) }, worker));
+	await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, worker));
 	process.stdout.write('\n');
 
 	printReport(results);
@@ -327,10 +394,27 @@ async function main() {
 	if (!DRY_RUN) {
 		const dir = path.join(here, 'results');
 		mkdirSync(dir, { recursive: true });
-		const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+		const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${SET}.json`);
 		writeFileSync(
 			file,
-			JSON.stringify({ ranAt: new Date().toISOString(), mode: MODE, n: N, threshold: THRESHOLD, results }, null, 2),
+			JSON.stringify(
+				{
+					ranAt: new Date().toISOString(),
+					set: SET,
+					mode: MODE,
+					n: N,
+					threshold: THRESHOLD,
+					accuracy: accuracy(results),
+					discrimination: {
+						human: discrimination(results, 'human'),
+						ai: discrimination(results, 'ai'),
+						overall: discrimination(results, 'overall'),
+					},
+					results,
+				},
+				null,
+				2,
+			),
 		);
 		console.log(`\nSaved ${path.relative(process.cwd(), file)}`);
 	}

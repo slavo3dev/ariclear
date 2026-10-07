@@ -35,7 +35,7 @@ vi.mock('@/lib/agent/model', async (orig) => {
 				toolCalls: [],
 				stop: 'end',
 				model: 'fake-1',
-				usage: { inputTokens: 10, outputTokens: 3, cacheReadTokens: 0 },
+				usage: { inputTokens: 10, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 },
 			};
 		},
 		userMessage: (texts) => ({ role: 'user', content: texts.map((text) => ({ type: 'text', text })) }),
@@ -188,6 +188,93 @@ describe('POST /api/agent/chat', () => {
 		const res = await send({ message: 'hi' });
 		expect(res.status).toBe(503);
 		expect(JSON.stringify(await res.json())).not.toContain('boom');
+	});
+});
+
+describe('POST /api/agent/chat: turn lock and page context', () => {
+	it('409 while another turn of the same conversation is running; the lock is released after a turn', async () => {
+		const first = await readStream(await send({ message: 'First' }));
+		const id = first[0].id as string;
+		const conv = () => db.tables.agent_conversations.find((c) => c.id === id)!;
+		expect(conv().turn_started_at).toBeNull();
+
+		conv().turn_started_at = new Date().toISOString(); // another window is answering
+		const busy = await send({ message: 'Second', conversationId: id });
+		expect(busy.status).toBe(409);
+		expect(await busy.json()).toMatchObject({ busy: true });
+		expect(db.tables.agent_messages).toHaveLength(2);
+
+		conv().turn_started_at = new Date(Date.now() - 10 * 60_000).toISOString(); // stale (crashed) claim
+		const third = await send({ message: 'Third', conversationId: id });
+		expect(third.status).toBe(200);
+		await readStream(third);
+		expect(conv().turn_started_at).toBeNull();
+	});
+
+	it('two concurrent requests: one answers, the other gets 409', async () => {
+		const first = await readStream(await send({ message: 'First' }));
+		const id = first[0].id as string;
+		const [a, b] = await Promise.all([
+			send({ message: 'A', conversationId: id }),
+			send({ message: 'B', conversationId: id }),
+		]);
+		expect([a.status, b.status].sort()).toEqual([200, 409]);
+		await readStream(a.status === 200 ? a : b);
+	});
+
+	it('uses a verified page context and drops what is not the user’s', async () => {
+		const mine = db.tables.scans.find((s) => s.user_id === currentUser!.id)!.id as string;
+		await readStream(
+			await send({
+				message: 'Explain this',
+				context: {
+					pageType: 'scan_report',
+					scanId: mine,
+					selectedIssueId: 'issue-0',
+					formId: 'website_rewrite',
+					formValues: { headline: 'My headline', secret: 'nope' },
+				},
+			}),
+		);
+		const text = (db.tables.agent_messages[0].content as Array<{ text: string }>)[0].text;
+		expect(text).toContain(mine);
+		expect(text).toContain('issue-0');
+		expect(text).toContain('My headline');
+		expect(text).not.toContain('nope');
+
+		await readStream(await send({ message: 'And this?', context: { pageType: 'scan_report', scanId: OTHER_SCAN, websiteDomain: 'secret.com' } }));
+		const second = (db.tables.agent_messages[2].content as Array<{ text: string }>)[0].text;
+		expect(second).not.toContain(OTHER_SCAN);
+		expect(second).not.toContain('secret.com');
+	});
+
+	it('ignores a malformed page context instead of failing', async () => {
+		const res = await send({ message: 'hi', context: { pageType: 'dashboard', userId: 'x' } });
+		expect(res.status).toBe(200);
+		await readStream(res);
+	});
+});
+
+describe('agent diagnostics', () => {
+	it('names the cause without leaking details, and hints at setup outside production', async () => {
+		const { causeOf, unavailableResponse } = await import('@/lib/agent/chat');
+		const { ServiceError, dbDiag } = await import('@/lib/agent/services/scans');
+		expect(dbDiag({ code: 'PGRST205', message: 'Could not find the table public.agent_conversations' })).toBe('db_missing_table:PGRST205');
+		expect(dbDiag({ code: '42703' })).toBe('db_missing_column:42703');
+		expect(dbDiag({ code: '42501' })).toBe('db_permission:42501');
+		expect(dbDiag({ message: 'TypeError: fetch failed' })).toBe('db_unreachable');
+		expect(causeOf(new ServiceError('unavailable', 'x', 'db_missing_table:PGRST205'))).toBe('db_missing_table:PGRST205');
+
+		const res = unavailableResponse('db_missing_table:PGRST205');
+		expect(res.status).toBe(503);
+		const body = await res.json();
+		expect(body.error).toBe('Ari is not available right now.');
+		expect(body.hint).toMatch(/migration/i);
+		expect(JSON.stringify(body)).not.toMatch(/PGRST205|agent_conversations|supabase\.co/);
+
+		vi.stubEnv('NODE_ENV', 'production');
+		expect(await unavailableResponse('db_missing_table:PGRST205').json()).toEqual({ error: 'Ari is not available right now.' });
+		vi.unstubAllEnvs();
 	});
 });
 

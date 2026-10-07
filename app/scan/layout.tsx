@@ -4,7 +4,7 @@ import { pageOpenGraph } from '@/lib/site';
 export const metadata: Metadata = {
 	title: 'Run a full website scan — AriClear',
 	description:
-		'Scan your homepage and get a Human clarity score, an AI readability score, the exact issues and rewritten copy. Free account includes one full scan.',
+		'Scan your homepage and get a Human Understanding score, an AI Understanding score, the exact issues and rewritten copy. Free account includes one full scan.',
 	alternates: { canonical: '/scan' },
 	openGraph: pageOpenGraph(
 		'Run a full website scan — AriClear',

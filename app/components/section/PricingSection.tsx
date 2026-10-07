@@ -47,7 +47,7 @@ const plans: {
 				highlight: false,
 			},
 			{
-				text: 'Full clarity score & breakdown',
+				text: 'Full Human & AI Understanding scores with breakdown',
 				included: true,
 				highlight: false,
 			},
@@ -108,7 +108,7 @@ const plans: {
 				highlight: false,
 			},
 			{
-				text: 'Full clarity score & breakdown',
+				text: 'Full Human & AI Understanding scores with breakdown',
 				included: true,
 				highlight: false,
 			},

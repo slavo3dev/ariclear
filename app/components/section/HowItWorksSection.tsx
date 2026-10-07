@@ -62,16 +62,16 @@ export function HowItWorksSection() {
 					/>
 					<StepCard
 						number='02'
-						title='Human clarity check'
+						title='Human Understanding check'
 						description='Ari reads your hero section like a first-time visitor with 10 seconds to spare. It scores whether your headline, value prop, and CTA land clearly — and flags every point of confusion.'
-						tag='Clarity score'
+						tag='Human Understanding score'
 						tagVariant='human'
 					/>
 					<StepCard
 						number='03'
-						title='AI-SEO check'
-						description='Ari also reads your page as an AI indexer would — testing whether ChatGPT, Perplexity, and similar tools can correctly classify your business and cite you in relevant answers.'
-						tag='AI-SEO score'
+						title='AI Understanding check'
+						description='Ari also reads your page as an AI indexer would — checking whether an AI system could identify your business, find the key facts, and read your structured data. It does not measure whether any AI assistant mentions or cites you.'
+						tag='AI Understanding score'
 						tagVariant='ai'
 					/>
 					<StepCard

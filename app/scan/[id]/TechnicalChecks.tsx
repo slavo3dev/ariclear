@@ -2,11 +2,15 @@
 
 // app/scan/[id]/TechnicalChecks.tsx
 // Deterministic technical readiness checks with copy-paste fixes.
+// Scans from scoring v2 store the checks made at scan time: those are shown
+// first, with a button to re-run them live. Older scans run them live.
+// 'unknown' = the check could not be performed; never shown as missing.
 
 import { useCallback, useEffect, useState } from 'react';
 import { scoreText } from '@/lib/score';
+import type { StoredCheck } from '@/lib/report/canonical';
 
-type Status = 'pass' | 'warn' | 'fail';
+type Status = 'pass' | 'warn' | 'fail' | 'unknown';
 
 type Check = {
 	id: string;
@@ -19,16 +23,28 @@ type Check = {
 };
 
 type Report = {
-	finalUrl: string;
 	score: number;
-	counts: { pass: number; warn: number; fail: number };
+	counts: { pass: number; warn: number; fail: number; unknown: number };
 	checks: Check[];
+	/** 'scan' = stored at scan time; 'live' = just checked. */
+	source: 'scan' | 'live';
 };
+
+function fromStored(checks: StoredCheck[], score: number | null): Report {
+	const count = (st: Status) => checks.filter((c) => c.status === st).length;
+	return {
+		score: score ?? 0,
+		counts: { pass: count('pass'), warn: count('warn'), fail: count('fail'), unknown: count('unknown') },
+		checks,
+		source: 'scan',
+	};
+}
 
 const STATUS_STYLE: Record<Status, { icon: string; cls: string }> = {
 	pass: { icon: '✓', cls: 'bg-green-100 text-green-700' },
 	warn: { icon: '!', cls: 'bg-amber-100 text-amber-700' },
 	fail: { icon: '✕', cls: 'bg-red-100 text-red-700' },
+	unknown: { icon: '?', cls: 'bg-choco-100 text-choco-600' },
 };
 
 const GROUP_ORDER = [
@@ -36,6 +52,7 @@ const GROUP_ORDER = [
 	'AI crawlers',
 	'Structured data',
 	'Page basics',
+	'Accessibility',
 	'Sharing',
 ];
 
@@ -59,9 +76,19 @@ function CopyButton({ text }: { text: string }) {
 	);
 }
 
-export function TechnicalChecks({ scanId }: { scanId: string }) {
-	const [report, setReport] = useState<Report | null>(null);
-	const [loading, setLoading] = useState(true);
+export function TechnicalChecks({
+	scanId,
+	stored = null,
+	storedScore = null,
+	scannedAt,
+}: {
+	scanId: string;
+	stored?: StoredCheck[] | null;
+	storedScore?: number | null;
+	scannedAt?: string;
+}) {
+	const [report, setReport] = useState<Report | null>(() => (stored ? fromStored(stored, storedScore) : null));
+	const [loading, setLoading] = useState(!stored);
 	const [error, setError] = useState<string | null>(null);
 	const [open, setOpen] = useState<string | null>(null);
 
@@ -72,7 +99,8 @@ export function TechnicalChecks({ scanId }: { scanId: string }) {
 			const res = await fetch(`/api/scans/${scanId}/technical`);
 			const json = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(json.error ?? 'Check failed');
-			setReport(json.report as Report);
+			const live = json.report as Omit<Report, 'source'>;
+			setReport({ ...live, counts: { ...live.counts, unknown: live.counts.unknown ?? 0 }, source: 'live' });
 		} catch (e) {
 			setError(e instanceof Error ? e.message : 'Check failed');
 		} finally {
@@ -80,9 +108,11 @@ export function TechnicalChecks({ scanId }: { scanId: string }) {
 		}
 	}, [scanId]);
 
+	// Stored checks need no request; older scans check live on open.
+	const hasStored = Boolean(stored);
 	useEffect(() => {
-		load();
-	}, [load]);
+		if (!hasStored) load();
+	}, [load, hasStored]);
 
 	const scoreColor = report ? scoreText(report.score) : '';
 
@@ -97,13 +127,20 @@ export function TechnicalChecks({ scanId }: { scanId: string }) {
 						Measured directly from your site, not estimated. Fix
 						items, then re-check.
 					</p>
+					{report && (
+						<p className='mt-1 text-[11px] text-choco-500'>
+							{report.source === 'scan' && scannedAt
+								? `As checked at scan time (${new Date(scannedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}).`
+								: 'Checked live just now.'}
+						</p>
+					)}
 				</div>
 				<button
 					type='button'
 					onClick={load}
 					disabled={loading}
 					className='shrink-0 rounded-xl border border-choco-200 bg-cream-50 px-3 py-1.5 text-xs font-medium text-choco-700 transition hover:bg-choco-100 disabled:opacity-50'>
-					{loading ? 'Checking…' : 'Re-check'}
+					{loading ? 'Checking…' : report?.source === 'scan' ? 'Run live checks' : 'Re-check'}
 				</button>
 			</div>
 
@@ -134,6 +171,11 @@ export function TechnicalChecks({ scanId }: { scanId: string }) {
 							<span className='rounded-full bg-red-100 px-2.5 py-1 text-red-700'>
 								{report.counts.fail} failing
 							</span>
+							{report.counts.unknown > 0 && (
+								<span className='rounded-full bg-choco-100 px-2.5 py-1 text-choco-600'>
+									{report.counts.unknown} could not check
+								</span>
+							)}
 						</div>
 					</div>
 
@@ -163,7 +205,7 @@ export function TechnicalChecks({ scanId }: { scanId: string }) {
 															<p className='text-sm font-semibold text-choco-900'>
 																{c.label}
 															</p>
-															{c.status !== 'pass' && (
+															{c.status !== 'pass' && c.status !== 'unknown' && (
 																<span className='rounded-full bg-choco-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-choco-600'>
 																	{c.impact} impact
 																</span>

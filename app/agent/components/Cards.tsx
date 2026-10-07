@@ -8,6 +8,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { scoreBadge, scoreText } from '@/lib/score';
+import { FormActionCardView, ReportLinkCardView } from '@/app/components/agent/FormActionCard';
 import type {
 	AgentCard,
 	RecommendationsCard,
@@ -61,8 +62,8 @@ function SummaryCard({ card }: { card: ScanSummaryCard }) {
 			}>
 			<div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
 				<Score label='Overall' value={card.overall} />
-				<Score label='Human' value={card.human} />
-				<Score label='AI' value={card.ai} />
+				<Score label='Human Understanding' value={card.human} />
+				<Score label='AI Understanding' value={card.ai} />
 				<Score label='Technical' value={card.technical} />
 			</div>
 		</Shell>
@@ -247,6 +248,10 @@ export function CardView({ card }: { card: AgentCard }) {
 			return <RecommendationsList card={card} />;
 		case 'scan_proposal':
 			return <ProposalCard card={card} />;
+		case 'form_action':
+			return <FormActionCardView card={card} />;
+		case 'report_link':
+			return <ReportLinkCardView card={card} />;
 		default:
 			return null;
 	}

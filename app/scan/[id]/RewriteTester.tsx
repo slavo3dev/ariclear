@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { track } from '@/lib/analytics';
+import { useAriForm } from '@/app/components/agent/AriContext';
 
 type Answers = { what: boolean; who: boolean; next: boolean };
 
@@ -108,6 +109,18 @@ export function RewriteTester({
 			setLoading(false);
 		}
 	};
+
+	// Ari can propose rewrite copy; the user applies it and runs the test.
+	// `submit` is this form's own run (same API call, only ever on a click).
+	useAriForm('website_rewrite', {
+		getValues: () => ({ headline, subheadline, cta }),
+		setValues: (v) => {
+			if (typeof v.headline === 'string') setHeadline(v.headline);
+			if (typeof v.subheadline === 'string') setSubheadline(v.subheadline);
+			if (typeof v.cta === 'string') setCta(v.cta);
+		},
+		submit: () => void run(),
+	});
 
 	const loadAttempt = (a: RewriteAttempt) => {
 		setHeadline(a.headline);

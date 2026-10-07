@@ -1,7 +1,7 @@
 // POST /api/demo-scan
 // Free, no-account teaser scan on the homepage.
 //
-// Shows both readability scores at a high level: the Human and AI score, a
+// Shows both understanding scores at a high level: the Human and AI score, a
 // verdict for each, one line on what a visitor thinks the site is, one line on
 // how an AI assistant would describe it, and the 2 most important issues.
 // The full report (all issues, rewrites, action plan, AI keywords, PDF) needs
@@ -67,7 +67,7 @@ const overallVerdict = (s: number) =>
 
 // ─── Prompt ──────────────────────────────────────────────────────────────────
 
-const SYSTEM_PROMPT = `You are AriClear, a strict and honest website clarity analyzer.
+const SYSTEM_PROMPT = `You are AriClear, an honest website understanding analyzer.
 
 You read one web page from two angles:
 1) HUMAN: a first-time visitor with 5 seconds. Can they tell what this business does, who it is for, and what to do next?
@@ -77,14 +77,14 @@ ${UNTRUSTED_RULE}
 
 Return ONLY a JSON object with exactly these keys:
 {
-  "humanScore": integer 0-100 (most sites score 25-60; be strict),
-  "aiScore": integer 0-100 (most sites score 20-55; be strict),
+  "humanScore": integer 0-100 (Human Understanding: how clearly a first-time visitor can tell what the business does, for whom, and what to do next),
+  "aiScore": integer 0-100 (AI Understanding: how reliably an AI system could classify the business from this page text alone),
   "humanRead": string (ONE sentence, max 25 words: what a first-time visitor would think this site is, in their words; say so if it is unclear),
   "aiRead": string (ONE sentence, max 30 words: how an AI assistant would describe this business if asked about it; name the category it would pick, or say it cannot tell),
   "topIssues": [string, string] (exactly 2 specific problems, quoting real text from the page; no generic advice)
 }
 
-Do NOT be generous. Real scores rarely exceed 65 without exceptional copy.`;
+Score only what the page text shows. There is no expected score range: a clear page scores high and an unclear page scores low.`;
 
 type ModelOut = {
 	humanScore: number;

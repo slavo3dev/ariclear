@@ -8,7 +8,7 @@
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Navbar, SiteFooter, useAuth } from '@ariclear/components';
+import { Navbar, SiteFooter, useAriForm, useAriPageContext, useAuth } from '@ariclear/components';
 import {
 	MAX_BIO,
 	MAX_HANDLE,
@@ -127,6 +127,43 @@ function BrandAwareness() {
 
 	const setField = (key: PlatformKey, field: 'handle' | 'bio', value: string) =>
 		setInputs((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value } }));
+
+	// Ari: this page and its form. Ari proposes values; the user applies them
+	// (and opens any platform it filled) and runs the check themselves.
+	useAriPageContext({ pageType: 'brand_awareness' });
+	useAriForm('brand_check', {
+		getValues: () => {
+			const v: Record<string, string> = { websiteUrl, businessName };
+			for (const p of PLATFORMS) {
+				v[`${p.key}_handle`] = inputs[p.key]?.handle ?? '';
+				v[`${p.key}_bio`] = inputs[p.key]?.bio ?? '';
+			}
+			return v;
+		},
+		setValues: (v) => {
+			if (typeof v.websiteUrl === 'string') setWebsiteUrl(v.websiteUrl);
+			if (typeof v.businessName === 'string') setBusinessName(v.businessName);
+			const touched: PlatformKey[] = [];
+			setInputs((prev) => {
+				const next = { ...prev };
+				for (const p of PLATFORMS) {
+					const handle = v[`${p.key}_handle`];
+					const bio = v[`${p.key}_bio`];
+					if (typeof handle !== 'string' && typeof bio !== 'string') continue;
+					next[p.key] = {
+						...next[p.key],
+						...(typeof handle === 'string' ? { handle } : {}),
+						...(typeof bio === 'string' ? { bio } : {}),
+					};
+				}
+				return next;
+			});
+			for (const p of PLATFORMS) {
+				if (v[`${p.key}_handle`] || v[`${p.key}_bio`]) touched.push(p.key);
+			}
+			if (touched.length) setOpen((prev) => new Set([...prev, ...touched]));
+		},
+	});
 
 	const toggle = (key: PlatformKey) =>
 		setOpen((prev) => {

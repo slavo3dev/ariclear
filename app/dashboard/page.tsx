@@ -8,12 +8,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { AskAriButton, Navbar, SiteFooter, useAuth } from '@ariclear/components';
+import { AskAriButton, Navbar, SiteFooter, useAriPageContext, useAuth } from '@ariclear/components';
 import { getTierLabel } from '@/lib/plans';
 import { loadLastBrandCheck, type LastBrandCheck } from '@/lib/brand/lastCheck';
 import { PLATFORMS } from '@/lib/brand/alignment';
 import { createLogger, errorCode } from '@/lib/logger';
 import { scoreText } from '@/lib/score';
+import { scoringVersionOf } from '@/lib/report/canonical';
+import { scoresComparable } from '@/lib/scoring/types';
 
 const log = createLogger('dashboard');
 
@@ -41,6 +43,9 @@ type Scan = {
 	created_at: string;
 	issues: unknown[] | null;
 	checklist: Array<{ id: string; checked: boolean }> | null;
+	/** Absent before migration 20261205000000; read through scoringVersionOf. */
+	scoring_version?: number | null;
+	analysis?: unknown;
 };
 
 type Site = {
@@ -92,6 +97,7 @@ export default function DashboardPage() {
 	const [scans, setScans] = useState<Scan[]>([]);
 	const [loadingData, setLoadingData] = useState(true);
 	const [loadError, setLoadError] = useState(false);
+	useAriPageContext({ pageType: 'dashboard' });
 
 	useEffect(() => {
 		if (!loading && !user) router.push('/');
@@ -298,7 +304,11 @@ function Notice({ text, cta }: { text: string; cta: string }) {
 
 function SiteCard({ site, canRescan }: { site: Site; canRescan: boolean }) {
 	const { latest, previous } = site;
-	const delta = previous ? latest.overall_score - previous.overall_score : null;
+	// A change is only shown between scans scored with the same method.
+	const methodChanged = Boolean(
+		previous && !scoresComparable(scoringVersionOf(latest), scoringVersionOf(previous)),
+	);
+	const delta = previous && !methodChanged ? latest.overall_score - previous.overall_score : null;
 	const issues = issuesLeft(latest);
 
 	return (
@@ -323,17 +333,24 @@ function SiteCard({ site, canRescan }: { site: Site; canRescan: boolean }) {
 							{delta === 0 ? 'no change' : delta} since last scan
 						</p>
 					)}
+					{methodChanged && (
+						<p
+							className='mt-1 text-xs font-medium text-choco-500'
+							title='The previous scan used the legacy scoring method (v1). Scores are not directly comparable.'>
+							Scoring method changed
+						</p>
+					)}
 				</div>
 			</div>
 
 			<div className='mt-4 grid grid-cols-3 gap-2 text-center'>
 				{[
-					{ label: 'Clarity', value: latest.human_score },
-					{ label: 'AI', value: latest.ai_score },
+					{ label: 'Human Understanding', value: latest.human_score },
+					{ label: 'AI Understanding', value: latest.ai_score },
 					{ label: 'Technical', value: latest.technical_score },
 				].map((m) => (
 					<div key={m.label} className='rounded-xl bg-cream-50 py-2'>
-						<p className='text-[10px] font-semibold uppercase tracking-wide text-choco-500'>{m.label}</p>
+						<p className='px-1 text-[10px] font-semibold uppercase leading-tight tracking-wide text-choco-500'>{m.label}</p>
 						<p className={`text-sm font-semibold ${m.value == null ? 'text-choco-400' : scoreText(m.value)}`}>
 							{m.value ?? '—'}
 						</p>

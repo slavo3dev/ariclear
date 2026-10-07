@@ -21,7 +21,7 @@ export function HeroPreviewCard() {
         <div className="space-y-3 rounded-xl bg-choco-800/70 p-4">
           <div className="rounded-lg bg-choco-900/70 p-3">
             <p className="text-[11px] uppercase tracking-[0.16em] text-choco-200">
-              Clarity score
+              Human Understanding
             </p>
             <div className="mt-2 flex items-baseline justify-between">
               <p className="text-3xl font-semibold">68 / 100</p>

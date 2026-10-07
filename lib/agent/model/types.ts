@@ -37,7 +37,7 @@ export type ModelTurn = {
 	stop: ModelStop;
 	/** The model that actually answered (it can differ after a fallback). */
 	model: string;
-	usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number };
+	usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 };
 
 export interface AgentModel {
@@ -45,6 +45,8 @@ export interface AgentModel {
 	readonly model: string;
 	/** Is the provider configured (API key present)? */
 	available(): boolean;
+	/** Name (never the value) of the env var that configures it, for logs. */
+	readonly configKey?: string;
 	/** Run one model call, streaming text through onText. */
 	runTurn(args: {
 		system: string;

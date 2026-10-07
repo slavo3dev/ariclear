@@ -4,7 +4,7 @@
 // page still shows the same section at /#pricing.
 
 import type { Metadata } from 'next';
-import { Navbar, SiteFooter, PricingSection } from '@ariclear/components';
+import { AriPageContextSetter, Navbar, SiteFooter, PricingSection } from '@ariclear/components';
 import { pageOpenGraph } from '@/lib/site';
 
 const TITLE = 'Pricing — AriClear';
@@ -22,6 +22,7 @@ export default function PricingPage() {
 	return (
 		<div className='flex min-h-screen flex-col'>
 			<Navbar />
+			<AriPageContextSetter pageType='pricing' />
 			<main className='flex-1'>
 				<PricingSection headingAs='h1' />
 			</main>

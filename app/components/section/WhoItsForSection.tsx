@@ -60,13 +60,13 @@ export function WhoItsForSection() {
 						icon='✍️'
 						title='Copywriters & content marketers'
 						pain='You craft messaging for clients but have no fast way to stress-test clarity before it goes live — or to show clients why a rewrite was needed.'
-						win='Run a scan pre- and post-rewrite. The clarity score gives you an objective before/after that clients immediately understand.'
+						win='Run a scan pre- and post-rewrite. The Human Understanding score gives you an objective before/after that clients immediately understand.'
 					/>
 					<PersonaCard
 						icon='🔍'
 						title='SEO specialists going GEO'
-						pain='Traditional SEO tools tell you about keywords and backlinks — but not whether AI engines can actually extract and cite your brand correctly.'
-						win="Layer AriClear's AI-SEO score on top of your existing workflow as a GEO readiness check — no new process required."
+						pain='Traditional SEO tools tell you about keywords and backlinks — but not whether AI systems can actually read and classify your brand correctly.'
+						win="Layer AriClear's AI Understanding score on top of your existing workflow as a GEO readiness check — no new process required."
 					/>
 					<PersonaCard
 						icon='📦'

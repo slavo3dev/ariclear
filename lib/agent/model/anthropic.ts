@@ -55,18 +55,18 @@ function stopOf(reason: string | null | undefined): ModelStop {
 
 function failure(err: unknown): AgentModelError {
 	if (err instanceof Anthropic.RateLimitError) {
-		return new AgentModelError('Ari is busy right now. Please try again in a minute.', 'claude_rate_limited');
+		return new AgentModelError('Ari is busy right now. Please try again in a minute.', 'provider_429');
 	}
 	if (err instanceof Anthropic.APIConnectionTimeoutError) {
-		return new AgentModelError('Ari took too long to answer. Please try again.', 'claude_timeout');
+		return new AgentModelError('Ari took too long to answer. Please try again.', 'provider_timeout');
 	}
 	if (err instanceof Anthropic.APIUserAbortError) {
-		return new AgentModelError('Stopped.', 'claude_aborted');
+		return new AgentModelError('Stopped.', 'provider_aborted');
 	}
 	if (err instanceof Anthropic.APIError) {
-		return new AgentModelError('Ari could not answer right now. Please try again.', `claude_http_${err.status ?? 'unknown'}`);
+		return new AgentModelError('Ari could not answer right now. Please try again.', `provider_${err.status ?? 'unknown'}`);
 	}
-	return new AgentModelError('Ari was interrupted. Please try again.', 'claude_stream_failed');
+	return new AgentModelError('Ari was interrupted. Please try again.', 'provider_stream_failed');
 }
 
 export function anthropicAgentModel(model = process.env.ANTHROPIC_AGENT_MODEL || DEFAULT_AGENT_MODEL): AgentModel {
@@ -74,6 +74,7 @@ export function anthropicAgentModel(model = process.env.ANTHROPIC_AGENT_MODEL ||
 		provider: PROVIDER,
 		model,
 
+		configKey: 'ANTHROPIC_API_KEY',
 		available: () => Boolean(process.env.ANTHROPIC_API_KEY),
 
 		async runTurn({ system, history, tools, finalStep, onText, signal }) {
@@ -124,6 +125,7 @@ export function anthropicAgentModel(model = process.env.ANTHROPIC_AGENT_MODEL ||
 						(message.usage.cache_read_input_tokens ?? 0),
 					outputTokens: message.usage.output_tokens ?? 0,
 					cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+					cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
 				},
 			};
 		},

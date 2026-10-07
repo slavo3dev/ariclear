@@ -53,14 +53,22 @@ export async function executeTool(
 	const input = validateInput(tool.inputSchema, rawInput);
 	if (!input.ok) return { ok: false, error: `Invalid input: ${input.error}` };
 
-	const limit = await rateLimit(`agent-tool:${scope.userId}`, TOOL_CALLS_PER_MINUTE, 60_000);
-	if (!limit.ok) return { ok: false, error: 'Too many tool calls. Wait a minute.' };
+	const limit = await rateLimit(`agent-tool:${scope.userId}`, TOOL_CALLS_PER_MINUTE, 60_000, { failClosed: true });
+	if (!limit.ok) {
+		return {
+			ok: false,
+			error: limit.storeUnavailable ? 'This information is not available right now.' : 'Too many tool calls. Wait a minute.',
+		};
+	}
 
 	try {
 		const out = await withTimeout(tool.run(scope, input.value), TOOL_TIMEOUT_MS);
 		return { ok: true, ...out };
 	} catch (err) {
-		if (err instanceof ServiceError) return { ok: false, error: err.message };
+		if (err instanceof ServiceError) {
+			if (err.code === 'unavailable') log.error('tool unavailable', { tool: tool.name, cause: err.diag ?? 'unavailable' });
+			return { ok: false, error: err.message };
+		}
 		log.error('tool failed', { tool: tool.name, code: errorCode(err) });
 		return { ok: false, error: 'That information is not available right now.' };
 	}

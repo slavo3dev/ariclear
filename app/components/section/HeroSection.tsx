@@ -29,15 +29,15 @@ export function HeroSection() {
 							{ stat: '8s', label: 'avg. human attention span' },
 							{
 								stat: '2 scores',
-								label: 'human + AI clarity, one scan',
+								label: 'Human + AI Understanding, one scan',
 							},
 							{
 								stat: '55%',
 								label: 'of visitors leave in under 15s',
 							},
 							{
-								stat: '70%+',
-								label: 'of AI answers skip uncited sites',
+								stat: 'Evidence',
+								label: 'every finding quotes your page',
 							},
 						].map(({ stat, label }) => (
 							<div
@@ -56,8 +56,9 @@ export function HeroSection() {
 					<p className='max-w-xl text-base leading-relaxed text-choco-700 sm:text-lg'>
 						AriClear critiques your homepage like a brutally honest
 						first-time visitor — then like an AI indexer. You get a
-						clarity score, specific line-by-line fixes, and
-						rewritten copy that works for both humans and ChatGPT.
+						Human Understanding and AI Understanding score, specific
+						line-by-line fixes, and rewritten copy for both visitors and AI
+						systems.
 					</p>
 
 					{/* Calls to action: the live product, not a waitlist. */}

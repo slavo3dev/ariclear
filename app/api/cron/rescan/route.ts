@@ -17,13 +17,13 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAriClearAdmin } from '@/lib/supabase/admin';
 import { runScan } from '@/lib/analysis/runScan';
+import { scoringVersionOf } from '@/lib/report/canonical';
 import { claimScanLimits, hasTwoModelScan } from '@/lib/entitlements';
 import { getEntitlements, recordScan } from '@/lib/entitlements.server';
 import { buildDigest } from '@/lib/email/digest';
 import { emailProvider, sendEmail } from '@/lib/email';
 import { unsubscribeUrl } from '@/lib/email/unsubscribe';
 import { createLogger, errorCode } from '@/lib/logger';
-import { overallScore } from '@/lib/score';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,19 +54,25 @@ function authorized(req: NextRequest): boolean {
 	return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-type ScoreSet = { overall: number; human: number; ai: number };
+type ScoreSet = { overall: number; human: number; ai: number; version: number };
 
 async function latestScores(userId: string, domain: string): Promise<ScoreSet | null> {
+	// '*': scoring_version may not exist before migration 20261205000000.
 	const { data } = await supabaseAriClearAdmin()
 		.from('scans')
-		.select('overall_score, human_score, ai_score')
+		.select('*')
 		.eq('user_id', userId)
 		.eq('domain', domain)
 		.order('created_at', { ascending: false })
 		.limit(1)
 		.maybeSingle();
 	return data
-		? { overall: data.overall_score, human: data.human_score, ai: data.ai_score }
+		? {
+				overall: data.overall_score,
+				human: data.human_score,
+				ai: data.ai_score,
+				version: scoringVersionOf(data),
+			}
 		: null;
 }
 
@@ -126,12 +132,13 @@ async function rescanOne(site: Due, started: number): Promise<{ outcome: Outcome
 	const saved = await recordScan(site.user_id, site.domain, site.url, claimScanLimits(ent), scan.row);
 	if (saved.status !== 'ok') return { outcome: 'skipped', emailed: false };
 
-	const after = {
-		overall: overallScore(scan.report.human.clarityScore, scan.report.ai.aiSeoScore),
-		human: scan.report.human.clarityScore,
-		ai: scan.report.ai.aiSeoScore,
+	const after: ScoreSet = {
+		overall: scan.scores.overall,
+		human: scan.scores.human,
+		ai: scan.scores.ai,
+		version: scan.analysis.scoringVersion,
 	};
-	const firstIssue = (scan.report.human.topIssues as Array<{ issue?: string }>)[0]?.issue ?? null;
+	const firstIssue = scan.analysis.issues[0]?.issue ?? null;
 
 	let emailed = false;
 	try {

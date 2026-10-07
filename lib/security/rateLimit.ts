@@ -8,7 +8,11 @@
 //                               SUPABASE_ARI_CLEAR_SERVICE_ROLE_KEY)
 //   3. In-memory               (local dev only; per instance)
 // If the shared store errors, the request falls back to the in-memory window
-// for that instance instead of failing.
+// for that instance instead of failing, unless the caller asks to fail
+// closed ({ failClosed: true }, for costly AI calls): then the request is
+// refused (storeUnavailable: true). In production a fail-closed call with no
+// shared store configured is refused too, because a per-instance memory
+// window does not limit spend across serverless instances.
 //
 // Keys are hashed before they leave the process, so user ids and IP addresses
 // are never stored in Redis or Postgres.
@@ -19,7 +23,21 @@ import { createLogger, errorCode } from '@/lib/logger';
 
 const log = createLogger('rate-limit');
 
-export type RateLimitResult = { ok: boolean; retryAfterSec: number };
+export type RateLimitResult = {
+	ok: boolean;
+	retryAfterSec: number;
+	/** Fail-closed refusal: the shared store could not be used. */
+	storeUnavailable?: boolean;
+};
+
+export type RateLimitOptions = {
+	/** Refuse (instead of using a per-instance memory window) when the shared store is unavailable. */
+	failClosed?: boolean;
+};
+
+/** Seconds a fail-closed refusal asks the client to wait. */
+export const FAIL_CLOSED_RETRY_SEC = 30;
+const refused = (): RateLimitResult => ({ ok: false, retryAfterSec: FAIL_CLOSED_RETRY_SEC, storeUnavailable: true });
 
 // ─── In-memory fallback ─────────────────────────────────────────────────────
 
@@ -133,16 +151,31 @@ export async function rateLimit(
 	key: string,
 	max: number,
 	windowMs: number,
+	opts: RateLimitOptions = {},
 ): Promise<RateLimitResult> {
 	const hashed = hashKey(key);
 	const which = backend();
-	if (which === 'memory') return memoryHit(hashed, max, windowMs);
+	if (which === 'memory') {
+		if (opts.failClosed && process.env.NODE_ENV === 'production') {
+			log.error('no shared rate-limit store in production, refusing', { cause: 'rate_limit_store_unavailable' });
+			return refused();
+		}
+		return memoryHit(hashed, max, windowMs);
+	}
 
 	try {
 		return which === 'upstash'
 			? await upstashHit(hashed, max, windowMs)
 			: await supabaseHit(hashed, max, windowMs);
 	} catch (err) {
+		if (opts.failClosed) {
+			log.error('shared store failed, refusing', {
+				backend: which,
+				code: errorCode(err),
+				cause: 'rate_limit_store_unavailable',
+			});
+			return refused();
+		}
 		log.warn('shared store failed, using in-memory window', {
 			backend: which,
 			code: errorCode(err),
@@ -154,13 +187,15 @@ export async function rateLimit(
 /** Check several windows at once (e.g. per minute AND per day). */
 export async function rateLimitAll(
 	rules: Array<[key: string, max: number, windowMs: number]>,
+	opts: RateLimitOptions = {},
 ): Promise<RateLimitResult> {
-	const results = await Promise.all(rules.map(([k, m, w]) => rateLimit(k, m, w)));
+	const results = await Promise.all(rules.map(([k, m, w]) => rateLimit(k, m, w, opts)));
 	const blocked = results.filter((r) => !r.ok);
 	if (blocked.length === 0) return { ok: true, retryAfterSec: 0 };
 	return {
 		ok: false,
 		retryAfterSec: Math.max(...blocked.map((r) => r.retryAfterSec)),
+		...(blocked.some((r) => r.storeUnavailable) ? { storeUnavailable: true } : {}),
 	};
 }
 

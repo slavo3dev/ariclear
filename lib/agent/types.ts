@@ -11,6 +11,8 @@
 //   orchestrator                    the loop: model -> tools -> model, emits events
 //   conversations                   persistence of conversations and messages
 
+import type { FormTarget } from './actions';
+
 // ─── Structured result cards (rendered by the UI) ───────────────────────────
 
 export type ScanSummaryCard = {
@@ -65,11 +67,39 @@ export type ScanProposalCard = {
 	note: string | null;
 };
 
+/**
+ * A proposal to fill a registered form (lib/agent/actions). The panel shows
+ * the values, and nothing changes until the user presses Apply; the form is
+ * never submitted for them. `requiresConfirmation` is always true and the UI
+ * asks for confirmation whatever the payload says.
+ */
+export type FormActionCard = {
+	kind: 'form_action';
+	action: 'populate_form' | 'propose_rewrite_test';
+	target: FormTarget;
+	fields: Record<string, string>;
+	reason: string;
+	requiresConfirmation: true;
+	/** For the rewrite form: the report it belongs to (verified as the user's). */
+	scanId: string | null;
+};
+
+/** A link to one of the user's reports (ownership verified on the server). */
+export type ReportLinkCard = {
+	kind: 'report_link';
+	scanId: string;
+	domain: string;
+	createdAt: string;
+	reason: string;
+};
+
 export type AgentCard =
 	| ScanSummaryCard
 	| ScanHistoryCard
 	| RecommendationsCard
-	| ScanProposalCard;
+	| ScanProposalCard
+	| FormActionCard
+	| ReportLinkCard;
 
 // ─── Message parts (what a stored assistant message looks like in the UI) ───
 

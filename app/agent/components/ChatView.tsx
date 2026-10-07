@@ -1,8 +1,9 @@
 'use client';
 
 // app/agent/components/ChatView.tsx
-// Presentational parts of the Ari Agent page: conversation list, messages,
-// starters and the composer. State and network live in AgentClient.
+// Presentational parts of Ari Agent, shared by the /agent page and the
+// assistant panel: conversation list, messages, starters and the composer.
+// State and network live in app/components/agent/useAgentChat.
 
 import { useEffect, useRef, useState } from 'react';
 import { CardView, Spinner } from './Cards';
@@ -189,7 +190,39 @@ export function MessageList({
 
 // ─── Empty state and composer ───────────────────────────────────────────────
 
-export function Starters({ onPick, disabled }: { onPick: (text: string) => void; disabled: boolean }) {
+export function Starters({
+	onPick,
+	disabled,
+	items,
+	compact = false,
+}: {
+	onPick: (text: string) => void;
+	disabled: boolean;
+	/** Contextual suggestions; the general starters when not given. */
+	items?: ReadonlyArray<{ label: string; text: string }>;
+	compact?: boolean;
+}) {
+	const list = items && items.length > 0 ? items : STARTERS;
+	if (compact) {
+		return (
+			<div className='py-4'>
+				<p className='text-sm font-semibold text-choco-900'>Ask Ari about this page</p>
+				<p className='mt-1 text-xs text-choco-600'>Answers come from your saved scans and this page. Nothing changes without your click.</p>
+				<div className='mt-4 flex flex-col gap-2' data-testid='suggestions'>
+					{list.map((s) => (
+						<button
+							key={s.label}
+							type='button'
+							disabled={disabled}
+							onClick={() => onPick(s.text)}
+							className='rounded-2xl border border-choco-200 bg-white px-3 py-2 text-left text-sm text-choco-800 transition hover:border-choco-400 hover:bg-cream-50 disabled:opacity-50'>
+							{s.label}
+						</button>
+					))}
+				</div>
+			</div>
+		);
+	}
 	return (
 		<div className='py-6 text-center'>
 			<div className='mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-choco-800 text-sm font-bold text-white'>Ari</div>
@@ -198,9 +231,9 @@ export function Starters({ onPick, disabled }: { onPick: (text: string) => void;
 				Ari reads your saved scans and explains what visitors and AI systems understand about your business, and what to fix first.
 			</p>
 			<div className='mx-auto mt-6 flex max-w-2xl flex-wrap justify-center gap-2'>
-				{STARTERS.map((s) => (
+				{list.map((s) => (
 					<button
-						key={s.key}
+						key={s.label}
 						type='button'
 						disabled={disabled}
 						onClick={() => onPick(s.text)}
@@ -218,11 +251,14 @@ export function Composer({
 	onStop,
 	streaming,
 	disabled,
+	note,
 }: {
 	onSend: (text: string) => void;
 	onStop: () => void;
 	streaming: boolean;
 	disabled: boolean;
+	/** Shown under the box, e.g. why sending is disabled. */
+	note?: string | null;
 }) {
 	const [text, setText] = useState('');
 	const submit = () => {
@@ -254,8 +290,8 @@ export function Composer({
 				className='w-full resize-none bg-transparent px-3 py-2 text-sm text-choco-900 placeholder:text-choco-400 focus:outline-none'
 			/>
 			<div className='flex items-center justify-between gap-3 px-2 pb-1'>
-				<p className='text-[11px] text-choco-400'>
-					Ari explains your saved scans. AI visibility tracking is coming later.
+				<p className={`text-[11px] ${note ? 'text-amber-700' : 'text-choco-400'}`}>
+					{note ?? 'Ari explains your saved scans. AI Visibility is not measured yet.'}
 				</p>
 				{streaming ? (
 					<button type='button' onClick={onStop} className='rounded-full border border-choco-300 px-4 py-1.5 text-xs font-semibold text-choco-700 hover:bg-cream-50'>

@@ -18,11 +18,10 @@ vi.mock('@/lib/analysis/runScan', async (orig) => {
 	const real = await orig<typeof import('@/lib/analysis/runScan')>();
 	return {
 		...real,
-		runScan: vi.fn(async () => ({
-			report: { human: { clarityScore: 50 }, ai: { aiSeoScore: 60 } },
-			technicalScore: 80,
-			row: {},
-		})),
+		runScan: vi.fn(async () => {
+			const scores = { human: 50, ai: 60, overall: 55, technical: 80 };
+			return { analysis: { scoringVersion: 2, scores }, scores, row: {} };
+		}),
 	};
 });
 
@@ -65,7 +64,12 @@ describe('POST /api/analyze', () => {
 	it('returns the report and scan id on success', async () => {
 		const res = await call();
 		expect(res.status).toBe(200);
-		expect((await res.json()).scanId).toBe('scan-1');
+		// Only the id, the methodology version and the computed scores go back.
+		expect(await res.json()).toEqual({
+			scanId: 'scan-1',
+			scoringVersion: 2,
+			scores: { human: 50, ai: 60, overall: 55, technical: 80 },
+		});
 	});
 
 	it('enforces the daily scan cap (AI_SCANS_PER_DAY)', async () => {

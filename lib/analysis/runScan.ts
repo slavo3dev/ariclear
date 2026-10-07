@@ -1,41 +1,50 @@
 // lib/analysis/runScan.ts
-// SERVER ONLY. The full-scan pipeline, shared by /api/analyze (a user's scan)
-// and /api/cron/rescan (scheduled re-scans):
-//   fetch page (SSRF-safe) -> extract -> report -> sanitize, plus the
-//   deterministic technical score in parallel.
-// The report is GPT alone, or for Legion plans (the caller decides, see
-// hasTwoModelScan in lib/entitlements) the two-model report (combinedReport:
-// GPT and Claude review independently, scores averaged, Claude merges the
-// text). SCAN_MODE=single or a missing Anthropic key forces GPT alone. The
-// homepage demo does not use this file and stays on GPT alone.
+// SERVER ONLY. The full-scan pipeline (scoring v2), shared by /api/analyze
+// (a user's scan) and /api/cron/rescan (scheduled re-scans):
+//
+//   fetch page ONCE (SSRF-safe)
+//   -> site evidence (JSON-LD, meta, headings, canonical, robots directives,
+//      robots.txt, sitemap, llms.txt; lib/analysis/siteEvidence)
+//   -> deterministic technical checks from that evidence
+//   -> model assessment: criteria ratings with quotes, issues, text; the
+//      model gets the page text AND the verified facts, fenced as untrusted
+//   -> scores computed in code by the rubric (lib/scoring/rubric), quotes
+//      verified against the page, unsupported findings removed
+//      (lib/analysis/scanRow buildAnalysis).
+//
+// The assessment is GPT alone, or for Legion plans (the caller decides, see
+// hasTwoModelScan in lib/entitlements) two independent reviews (GPT and
+// Claude) whose verified ratings are averaged per criterion, with Claude
+// merging the text. SCAN_MODE=single or a missing Anthropic key forces GPT
+// alone. The homepage demo does not use this file.
 // Saving is the caller's job (recordScan), because the caller owns the
 // plan limits.
 
 import OpenAI from 'openai';
-import { extractPageContent, unscorableReason } from '@/lib/analysis/extractPage';
+import { extractPageContent, unscorableReason, type ExtractedPage } from '@/lib/analysis/extractPage';
 import { fence } from '@/lib/analysis/untrusted';
-import { INSTRUCTIONS } from '@/lib/analysis/reportPrompt';
+import { INSTRUCTIONS, REPORT_SCHEMA } from '@/lib/analysis/reportPrompt';
 import {
 	claudeConfigured,
 	claudeErrorCode,
 	claudeReview,
 	mergeReviews,
 } from '@/lib/analysis/claudeScan';
+import { DISAGREE_AT, scoreGap, type ReviewScores } from '@/lib/analysis/combineReports';
 import {
-	averageScores,
-	DISAGREE_AT,
-	scoreGap,
-	scoresOf,
-	withScores,
-	type ReviewScores,
-} from '@/lib/analysis/combineReports';
-import {
-	isAnalyzeReport,
-	sanitizeReport,
-	scanRowFromReport,
-	type AnalyzeModelReport,
+	buildAnalysis,
+	isModelAssessment,
+	sanitizeAssessment,
+	scanRowFromAnalysis,
+	verifyRatings,
+	type ModelAssessment,
+	type ReviewCoverage,
+	type ScanAnalysis,
 } from '@/lib/analysis/scanRow';
-import { runTechnicalChecks } from '@/lib/analysis/technicalChecks';
+import { gatherSiteEvidence, verifiedFacts, type SiteEvidence } from '@/lib/analysis/siteEvidence';
+import { technicalReportFromEvidence } from '@/lib/analysis/technicalChecks';
+import { pageText, type PageText } from '@/lib/analysis/evidenceCheck';
+import { scorePage } from '@/lib/scoring/rubric';
 import { describeFetchFailure, describeUnscorablePage } from '@/lib/analysis/fetchFailure';
 import { safeFetch, UnsafeUrlError } from '@/lib/security/safeFetch';
 import { createLogger, errorCode } from '@/lib/logger';
@@ -67,33 +76,76 @@ export class ScanError extends Error {
 }
 
 export type ScanOutput = {
-	report: AnalyzeModelReport;
-	/** 0-100, or null if the technical checks could not run. */
-	technicalScore: number | null;
-	/** Row for record_scan(): report columns plus technical_score. */
+	analysis: ScanAnalysis;
+	scores: ScanAnalysis['scores'];
+	/** Row for record_scan(): report columns, technical score, v2 columns. */
 	row: Record<string, unknown>;
 };
 
+/** Characters of visible text the model reviews. Longer pages are truncated. */
+export const REVIEW_CHARS = 12_000;
 
+/** A fetched page, ready for analysis. */
+export type PreparedPage = {
+	url: string;
+	html: string;
+	finalUrl: string;
+	evidence: SiteEvidence;
+	/** The page as the model reads it (fenced by the caller). */
+	input: string;
+	/** Full visible text, for quote verification. */
+	text: PageText;
+	coverage: ReviewCoverage;
+};
+
+function fullPageText(p: ExtractedPage): PageText {
+	return pageText([p.title, p.metaDescription, p.ogDescription, p.h1, ...p.h2s, ...p.nav, p.bodySnippet]);
+}
+
+/** Evidence, model input and verification text for one fetched page. */
+export async function preparePage(url: string, html: string, finalUrl: string): Promise<PreparedPage> {
+	const evidence = await gatherSiteEvidence(html, { requestedUrl: url, finalUrl });
+	return preparePageWithEvidence(url, html, evidence);
+}
+
+/** Same, with evidence already gathered (evals and tests use fixture evidence). */
+export function preparePageWithEvidence(url: string, html: string, evidence: SiteEvidence): PreparedPage {
+	const finalUrl = evidence.finalUrl;
+	const full = extractPageContent(html, { maxBodyChars: 200_000 });
+	const reviewed = extractPageContent(html, { maxBodyChars: REVIEW_CHARS });
+	const coverage: ReviewCoverage = {
+		reviewedChars: reviewed.bodySnippet.length,
+		totalChars: full.bodySnippet.length,
+		truncated: full.bodySnippet.length > reviewed.bodySnippet.length,
+	};
+	const input = [
+		JSON.stringify(reviewed, null, 2),
+		'VERIFIED FACTS (measured by code):',
+		verifiedFacts(evidence),
+		coverage.truncated
+			? `Visible text: truncated. You were given the first ${coverage.reviewedChars} of ${coverage.totalChars} characters.`
+			: 'Visible text: complete (not truncated).',
+	].join('\n');
+	return { url, html, finalUrl, evidence, input, text: fullPageText(full), coverage };
+}
 
 /**
- * Score already-fetched HTML with the model. Exported for the eval
- * (scripts/eval/run.ts), which scores the same HTML several times.
+ * One GPT assessment of a prepared page (strict JSON schema). Exported for
+ * the eval (scripts/eval/run.ts), which assesses the same page several times.
  */
-export async function modelReport(url: string, html: string): Promise<AnalyzeModelReport> {
-	const extracted = extractPageContent(html);
+export async function modelAssessment(page: PreparedPage): Promise<ModelAssessment> {
 	let completion;
 	try {
 		completion = await client().chat.completions.create({
 			model: 'gpt-4o-mini',
 			messages: [
 				{ role: 'system', content: INSTRUCTIONS },
-				{
-					role: 'user',
-					content: `URL: ${url}\n\n${fence('page', JSON.stringify(extracted, null, 2))}`,
-				},
+				{ role: 'user', content: `URL: ${page.url}\n\n${fence('page', page.input)}` },
 			],
-			response_format: { type: 'json_object' },
+			response_format: {
+				type: 'json_schema',
+				json_schema: { name: 'ariclear_assessment', strict: true, schema: REPORT_SCHEMA },
+			},
 			temperature: 0.15,
 			max_tokens: aiLimits().scanMaxOutputTokens,
 		});
@@ -116,20 +168,11 @@ export async function modelReport(url: string, html: string): Promise<AnalyzeMod
 		log.error('model returned invalid JSON');
 		throw new ScanError('AI returned invalid JSON.', 'model', 500);
 	}
-	if (!isAnalyzeReport(parsed)) {
+	if (!isModelAssessment(parsed)) {
 		log.error('model returned an unexpected shape');
 		throw new ScanError('AI returned unexpected response shape.', 'model', 500);
 	}
-	return sanitizeReport(parsed);
-}
-
-async function technicalScore(url: string): Promise<number | null> {
-	try {
-		return (await runTechnicalChecks(url)).score;
-	} catch (err) {
-		log.warn('technical checks failed', { code: errorCode(err) });
-		return null;
-	}
+	return sanitizeAssessment(parsed);
 }
 
 /**
@@ -138,11 +181,11 @@ async function technicalScore(url: string): Promise<number | null> {
  * cannot be scored (a bot-check page, or no readable text), so such a page
  * is never scored, saved or counted against the plan.
  */
-export async function fetchPage(url: string): Promise<string> {
+export async function fetchPageResult(url: string): Promise<{ body: string; finalUrl: string }> {
 	try {
 		const res = await safeFetch(url, {
 			headers: {
-				'User-Agent': 'AriClearBot/0.1 (+https://ariclear.com)',
+				'User-Agent': 'AriClearBot/1.0 (+https://ariclear.com)',
 				Accept: 'text/html',
 			},
 		});
@@ -153,7 +196,7 @@ export async function fetchPage(url: string): Promise<string> {
 		if (reason) {
 			throw new ScanError(describeUnscorablePage(reason).message, 'fetch', 422);
 		}
-		return res.body;
+		return { body: res.body, finalUrl: res.finalUrl };
 	} catch (e) {
 		if (e instanceof ScanError) throw e;
 		if (e instanceof UnsafeUrlError) throw new ScanError(e.message, 'url', 400);
@@ -161,36 +204,52 @@ export async function fetchPage(url: string): Promise<string> {
 	}
 }
 
-export type CombinedResult = {
-	/** The report the user sees. */
-	report: AnalyzeModelReport;
-	/** Each reviewer's own scores (missing if that reviewer failed). */
-	reviews: { gpt?: ReviewScores; claude?: ReviewScores };
+/** The page body only (brand check, rewrite tester). */
+export async function fetchPage(url: string): Promise<string> {
+	return (await fetchPageResult(url)).body;
+}
+
+export type Assessment = {
+	/** The report whose text the user sees. */
+	text: ModelAssessment;
+	/** Every independent review that succeeded (1 or 2). */
+	reviews: ModelAssessment[];
 	/** True when Claude merged both reviews into the final text. */
 	merged: boolean;
+	/** Each reviewer's own scores (for logs and evals). */
+	reviewScores: { gpt?: ReviewScores; claude?: ReviewScores };
 };
 
+function reviewScores(page: PreparedPage, r: ModelAssessment): ReviewScores {
+	const s = scorePage(page.evidence, [verifyRatings(r, page.text)]);
+	return { human: s.human, ai: s.ai };
+}
+
 /**
- * The two-model report. Exported for the eval.
+ * The two-model assessment. Exported for the eval.
  *   1. GPT and Claude review the same page independently, in parallel.
- *   2. Final scores = the average of the two (decided in code).
+ *   2. Scores = rubric over both reviews' verified ratings (in code).
  *   3. Claude writes the final text from both reviews and the page.
  * Fallbacks, so a scan never fails because of one model:
  *   one review fails  -> the other review alone;
- *   the merge fails   -> Claude's review text with the averaged scores.
+ *   the merge fails   -> Claude's review text.
  * Only if both reviews fail does the scan fail (with GPT's error).
  */
-export async function combinedReport(url: string, html: string): Promise<CombinedResult> {
-	const page = extractPageContent(html);
-	const [gpt, claude] = await Promise.allSettled([modelReport(url, html), claudeReview(url, page)]);
+export async function combinedAssessment(page: PreparedPage): Promise<Assessment> {
+	const [gpt, claude] = await Promise.allSettled([modelAssessment(page), claudeReview(page.url, page.input)]);
 
 	if (gpt.status === 'fulfilled' && claude.status === 'rejected') {
 		log.warn('claude review failed, using gpt only', { code: claudeErrorCode(claude.reason) });
-		return { report: gpt.value, reviews: { gpt: scoresOf(gpt.value) }, merged: false };
+		return { text: gpt.value, reviews: [gpt.value], merged: false, reviewScores: { gpt: reviewScores(page, gpt.value) } };
 	}
 	if (gpt.status === 'rejected' && claude.status === 'fulfilled') {
 		log.warn('gpt review failed, using claude only', { code: errorCode(gpt.reason) });
-		return { report: claude.value, reviews: { claude: scoresOf(claude.value) }, merged: false };
+		return {
+			text: claude.value,
+			reviews: [claude.value],
+			merged: false,
+			reviewScores: { claude: reviewScores(page, claude.value) },
+		};
 	}
 	if (gpt.status === 'rejected' || claude.status === 'rejected') {
 		const claudeCode = claude.status === 'rejected' ? claudeErrorCode(claude.reason) : undefined;
@@ -200,29 +259,29 @@ export async function combinedReport(url: string, html: string): Promise<Combine
 
 	const a = gpt.value;
 	const b = claude.value;
-	const reviews = { gpt: scoresOf(a), claude: scoresOf(b) };
-	const final = averageScores(reviews.gpt, reviews.claude);
-	const gap = scoreGap(reviews.gpt, reviews.claude);
+	const scores = { gpt: reviewScores(page, a), claude: reviewScores(page, b) };
+	const both = scorePage(page.evidence, [verifyRatings(a, page.text), verifyRatings(b, page.text)]);
+	const gap = scoreGap(scores.gpt, scores.claude);
 	// Scores only: nothing that identifies the user or the site.
 	if (gap >= DISAGREE_AT) {
 		log.warn('reviewers disagree', {
 			gap,
-			gptClarity: reviews.gpt.clarity,
-			gptAi: reviews.gpt.ai,
-			claudeClarity: reviews.claude.clarity,
-			claudeAi: reviews.claude.ai,
+			gptHuman: scores.gpt.human,
+			gptAi: scores.gpt.ai,
+			claudeHuman: scores.claude.human,
+			claudeAi: scores.claude.ai,
 		});
 	}
 
 	let text = b;
 	let merged = false;
 	try {
-		text = await mergeReviews(url, page, a, b, final);
+		text = await mergeReviews(page.url, page.input, a, b, { human: both.human, ai: both.ai });
 		merged = true;
 	} catch (err) {
 		log.warn('merge failed, using claude review text', { code: claudeErrorCode(err) });
 	}
-	return { report: withScores(text, final), reviews, merged };
+	return { text, reviews: [a, b], merged, reviewScores: scores };
 }
 
 /**
@@ -233,20 +292,29 @@ function twoModelScanEnabled(): boolean {
 	return process.env.SCAN_MODE !== 'single' && claudeConfigured();
 }
 
+/** Analysis of a prepared page from an assessment. */
+export function analysisFor(page: PreparedPage, assessment: Pick<Assessment, 'text' | 'reviews'>): ScanAnalysis {
+	return buildAnalysis({
+		text: assessment.text,
+		reviews: assessment.reviews,
+		evidence: page.evidence,
+		technical: technicalReportFromEvidence(page.url, page.evidence),
+		page: page.text,
+		coverage: page.coverage,
+	});
+}
+
 /**
  * Run a full scan of `url`. Throws ScanError with a user-safe message.
- * `twoModel`: use the two-model report (Legion plans, see hasTwoModelScan).
+ * `twoModel`: two independent reviews (Legion plans, see hasTwoModelScan).
  */
 export async function runScan(url: string, opts: { twoModel?: boolean } = {}): Promise<ScanOutput> {
-	const html = await fetchPage(url);
-	const reportFor = async () =>
+	const fetched = await fetchPageResult(url);
+	const page = await preparePage(url, fetched.body, fetched.finalUrl);
+	const assessment =
 		opts.twoModel && twoModelScanEnabled()
-			? (await combinedReport(url, html)).report
-			: modelReport(url, html);
-	const [report, tech] = await Promise.all([reportFor(), technicalScore(url)]);
-	return {
-		report,
-		technicalScore: tech,
-		row: { ...scanRowFromReport(report), technical_score: tech },
-	};
+			? await combinedAssessment(page)
+			: await modelAssessment(page).then((r) => ({ text: r, reviews: [r] }));
+	const analysis = analysisFor(page, assessment);
+	return { analysis, scores: analysis.scores, row: scanRowFromAnalysis(analysis) };
 }

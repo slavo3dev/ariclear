@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { PreorderProvider, AuthProvider} from "@ariclear/components";
+import { PreorderProvider, AuthProvider, AriAssistantProvider, AriPanel } from "@ariclear/components";
 import { Toaster } from "react-hot-toast";
 import { GoogleAnalytics } from "@next/third-parties/google";
 import {
@@ -59,7 +59,7 @@ export default function RootLayout({
         <AuthProvider>
           <PreorderProvider>
             <Toaster
-              position="top-right"
+              position="top-center"
               toastOptions={{
                 style: {
                   background: "#3f2f21",
@@ -70,7 +70,12 @@ export default function RootLayout({
                 },
               }}
             />
-            {children}
+            {/* Global contextual Ari Assistant: signed-in app pages only
+                (app/components/agent/AriPanel.tsx). */}
+            <AriAssistantProvider>
+              {children}
+              <AriPanel />
+            </AriAssistantProvider>
           </PreorderProvider>
         </AuthProvider>
         {gaId ? (

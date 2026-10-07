@@ -2,16 +2,18 @@
 
 // app/scan/[id]/ScanResultsClient.tsx
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Scan, ActionStep } from './page';
 import { RewriteTester, type RewriteAttempt } from './RewriteTester';
 import { IssuesChecklist } from './IssuesChecklist';
 import { TechnicalChecks } from './TechnicalChecks';
+import { ScoreBreakdown } from './ScoreBreakdown';
 import { LockedFeature, PdfDownloadButton } from './PaidFeature';
 import type { Feature } from '@/lib/entitlements';
 import { scoreBadge } from '@/lib/score';
-import { AskAriPanel } from '@ariclear/components';
+import { canonicalFromScanRow } from '@/lib/report/canonical';
+import { AskAriPanel, useAriPageContext } from '@ariclear/components';
 
 export type ScanAccess = {
 	features: Record<Feature, boolean>;
@@ -79,7 +81,7 @@ function ScoreRing({ score, label }: { score: number; label: string }) {
 				</span>
 			</div>
 			<div className='text-center'>
-				<p className='text-xs font-semibold text-choco-900'>{label}</p>
+				<p className='max-w-[6rem] text-xs font-semibold leading-tight text-choco-900'>{label}</p>
 				<span
 					className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.classes}`}>
 					{badge.label}
@@ -146,6 +148,9 @@ export function ScanResultsClient({
 }) {
 	const router = useRouter();
 	const [promptCopied, setPromptCopied] = useState(false);
+	// The one report model shared with the PDF and Ari (lib/report/canonical).
+	const report = useMemo(() => canonicalFromScanRow(scan), [scan]);
+	useAriPageContext({ pageType: 'scan_report', scanId: scan.id, websiteDomain: scan.domain });
 
 	const handleCopyPrompt = useCallback(async () => {
 		if (!scan.ai_prompt) return;
@@ -182,10 +187,17 @@ export function ScanResultsClient({
 						<p className='mt-0.5 truncate text-xs text-choco-400'>
 							{scan.url}
 						</p>
+						<p className='mt-2 text-[11px] text-choco-500'>
+							{report.scoring.label}
+							{report.scoring.legacy && ' · not directly comparable with newer scans'}
+						</p>
+						<p className='mt-0.5 text-[11px] text-choco-500'>
+							AI Visibility: not measured yet
+						</p>
 					</div>
 					<div className='flex shrink-0 items-center gap-5'>
-						<ScoreRing score={scan.human_score} label='Clarity' />
-						<ScoreRing score={scan.ai_score} label='AI-SEO' />
+						<ScoreRing score={scan.human_score} label='Human Understanding' />
+						<ScoreRing score={scan.ai_score} label='AI Understanding' />
 						<div className='flex flex-col items-center gap-1.5'>
 							<div className='flex h-16 w-16 items-center justify-center rounded-full bg-choco-900'>
 								<span className='text-xl font-bold text-cream-50'>
@@ -203,15 +215,14 @@ export function ScanResultsClient({
 			{/* Ari Agent entry points for this report */}
 			<AskAriPanel scanId={scan.id} />
 
-			{/* Issues with fixes; ticks are saved */}
-			<IssuesChecklist
-				scanId={scan.id}
-				issues={Array.isArray(scan.issues) ? scan.issues : []}
-				checklist={Array.isArray(scan.checklist) ? scan.checklist : []}
-			/>
+			{/* Issues with fixes, most important first; ticks are saved */}
+			<IssuesChecklist scanId={scan.id} issues={report.issues} />
 
-			{/* Human clarity */}
-			<Section title='Human Clarity'>
+			{/* How each score was earned (scoring v2), or why it is unavailable */}
+			<ScoreBreakdown report={report} />
+
+			{/* Human Understanding */}
+			<Section title='Human Understanding'>
 				<div className='space-y-3'>
 					{scan.human_clarity_description?.trim() && (
 						<Infobox label='First impression'>
@@ -251,8 +262,8 @@ export function ScanResultsClient({
 				</div>
 			</Section>
 
-			{/* AI comprehension */}
-			<Section title='AI Comprehension'>
+			{/* AI Understanding */}
+			<Section title='AI Understanding'>
 				<div className='space-y-3'>
 					{scan.ai_comprehension?.trim() && (
 						<Infobox label='How AI summarises your site'>
@@ -298,7 +309,12 @@ export function ScanResultsClient({
 
 			{/* Measured technical readiness + copy-paste fixes */}
 			{access.features.technicalChecks ? (
-				<TechnicalChecks scanId={scan.id} />
+				<TechnicalChecks
+					scanId={scan.id}
+					stored={report.technical.checks}
+					storedScore={report.technical.score}
+					scannedAt={scan.created_at}
+				/>
 			) : (
 				<LockedFeature
 					title='Technical readiness'

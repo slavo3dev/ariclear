@@ -443,10 +443,6 @@ export function DemoScanSection({
 								label: 'before visitors leave (Nielsen)',
 							},
 							{ stat: '55%', label: 'leave in under 15s' },
-							{
-								stat: '70%+',
-								label: 'AI answers skip uncited sites',
-							},
 							{ stat: '20s', label: 'to get your score' },
 						].map(({ stat, label }) => (
 							<div

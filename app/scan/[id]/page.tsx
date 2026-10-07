@@ -8,7 +8,6 @@ import { supabaseAriClearServer } from '@/lib/supabase/auth/server';
 import { Navbar, SiteFooter } from '@ariclear/components';
 import { ScanResultsClient, type ScanAccess } from './ScanResultsClient';
 import type { RewriteAttempt } from './RewriteTester';
-import type { ChecklistEntry, ScanIssue } from './IssuesChecklist';
 import { getEntitlements } from '@/lib/entitlements.server';
 
 // A user's private report: never indexed, no canonical inherited from /scan.
@@ -46,11 +45,15 @@ export type Scan = {
 	suggested_cta: string | null;
 	action_plan: ActionStep[];
 	ai_prompt: string | null;
-	issues: ScanIssue[] | null;
-	checklist: ChecklistEntry[] | null;
+	/** Legacy issues ({id, issue, whyItHurts, fix}) or v2 issues (lib/report/canonical StoredIssue). */
+	issues: unknown;
+	checklist: unknown;
 	suggestions: string[] | null;
 	technical_score: number | null;
 	created_at: string;
+	/** Added by migration 20261205000000; absent on older databases. */
+	scoring_version?: number | null;
+	analysis?: unknown;
 };
 
 // ─── Page ─────────────────────────────────────────────────────────────────────

@@ -28,12 +28,30 @@ export type NewMessage = {
 	model: string | null;
 	inputTokens: number | null;
 	outputTokens: number | null;
+	cacheReadTokens?: number | null;
+	cacheWriteTokens?: number | null;
+	/** Assistant rows only: this row asked for tools (results must follow). */
+	hasToolCalls?: boolean;
 };
 
 export type RunResult = {
+	/** Rows to save. Empty when the turn did not complete (see completeTurn). */
 	messages: NewMessage[];
-	usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; steps: number };
+	/** True when the model gave a final answer (no pending tool calls). */
+	complete: boolean;
+	usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; steps: number };
 };
+
+/**
+ * Only completed turns are saved. A turn that was stopped, failed or was
+ * refused before the model's final answer is not saved at all, so a
+ * conversation never holds a question without an answer or a tool call
+ * without its results (which the next model call would reject), and the
+ * history stays append-only and replayable.
+ */
+export function completeTurn(messages: NewMessage[], complete: boolean): NewMessage[] {
+	return complete ? messages : [];
+}
 
 export const MODEL_TOOLS: ModelToolSpec[] = TOOLS.map((t) => ({
 	name: t.name,
@@ -69,7 +87,8 @@ export async function runAgent(opts: {
 			outputTokens: null,
 		},
 	];
-	const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, steps: 0 };
+	const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, steps: 0 };
+	let complete = false;
 
 	for (let step = 0; step < opts.maxSteps; step++) {
 		const finalStep = step === opts.maxSteps - 1;
@@ -92,8 +111,9 @@ export async function runAgent(opts: {
 				signal: opts.signal,
 			});
 		} catch (err) {
-			const e = err instanceof AgentModelError ? err : new AgentModelError('Ari could not answer right now. Please try again.', 'model_unknown');
-			log.warn('model call failed', { code: e.code, step });
+			const e = err instanceof AgentModelError ? err : new AgentModelError('Ari could not answer right now. Please try again.', 'provider_unknown');
+			if (e.code === 'provider_aborted') log.info('turn stopped by the user', { step });
+			else log.error('model call failed', { cause: e.code, step });
 			emit({ type: 'error', message: e.message });
 			break;
 		}
@@ -102,8 +122,10 @@ export async function runAgent(opts: {
 		usage.inputTokens += turn.usage.inputTokens;
 		usage.outputTokens += turn.usage.outputTokens;
 		usage.cacheReadTokens += turn.usage.cacheReadTokens;
+		usage.cacheWriteTokens += turn.usage.cacheWriteTokens ?? 0;
 
 		if (turn.stop === 'refusal') {
+			log.warn('model refused', { cause: 'provider_refusal', step });
 			// Not saved: the user can rephrase and the history stays clean.
 			emit({ type: 'error', message: 'Ari cannot help with that request. Try asking about your website or scans.' });
 			break;
@@ -121,11 +143,18 @@ export async function runAgent(opts: {
 			model: turn.model,
 			inputTokens: turn.usage.inputTokens,
 			outputTokens: turn.usage.outputTokens,
+			cacheReadTokens: turn.usage.cacheReadTokens,
+			cacheWriteTokens: turn.usage.cacheWriteTokens ?? 0,
+			hasToolCalls: turn.toolCalls.length > 0,
 		};
 		conversation.push(turn.assistant);
 		messages.push(assistantRow);
 
-		if (turn.toolCalls.length === 0) break;
+		if (turn.toolCalls.length === 0) {
+			complete = true;
+			break;
+		}
+		if (opts.signal?.aborted) break;
 
 		// Run this turn's tool calls in parallel; return all results together.
 		for (const call of turn.toolCalls) {
@@ -168,5 +197,5 @@ export async function runAgent(opts: {
 		});
 	}
 
-	return { messages, usage };
+	return { messages: completeTurn(messages, complete), complete, usage };
 }

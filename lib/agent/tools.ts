@@ -3,10 +3,14 @@
 // each one runs. Every tool is read-only and calls an application service
 // (lib/agent/services); none duplicates analysis logic.
 //
-// propose_scan is the only tool that relates to an action, and it does not
-// act: it returns a proposal card. The scan starts only when the user presses
-// the card's button, which calls the existing POST /api/analyze (sign-in,
-// plan limits, daily caps and the scan claim are all enforced there).
+// Tools that relate to actions never act. propose_scan returns a proposal
+// card; the scan starts only when the user presses its button, which calls
+// the existing POST /api/analyze (sign-in, plan limits, daily caps and the
+// scan claim are all enforced there). The propose_*_fill tools return a
+// form proposal validated against the action registry (lib/agent/actions);
+// the browser validates it again, previews it, and changes the form only
+// when the user presses Apply. open_report links only to a scan the server
+// verified as the user's.
 //
 // Not exposed on purpose (not built yet): AI visibility measurement,
 // competitor comparison, monitoring set-up. The system prompt tells the model
@@ -16,10 +20,13 @@ import { getEntitlements } from '@/lib/entitlements.server';
 import { scanDenial } from '@/lib/entitlements';
 import { normalizeDomain } from '@/lib/domain';
 import type { AgentCard } from './types';
+import { FORM_REGISTRY, safeHttpUrl, validateFormFields, type FormTarget } from './actions';
+import { getPlanOptions } from './services/plans';
 import type { ObjectSchema } from './schema';
 import {
 	getAiUnderstanding,
 	getHumanUnderstanding,
+	getIssue,
 	getRecommendations,
 	getScanOverview,
 	latestScanId,
@@ -63,6 +70,55 @@ async function scanIdOrLatest(scope: UserScope, input: Record<string, string | n
 	const id = str(input.scan_id) ?? (await latestScanId(scope, str(input.domain)));
 	if (!id) throw new ServiceError('not_found', 'There is no saved scan yet. Suggest running one.');
 	return id;
+}
+
+
+const REASON_PROP = {
+	type: 'string' as const,
+	minLength: 3,
+	maxLength: 300,
+	description: 'One sentence the user sees: why these values.',
+};
+
+/** Brand form fields as tool properties (from the action registry). */
+const BRAND_PROPS = Object.fromEntries(
+	Object.entries(FORM_REGISTRY.brand_check.fields).map(([key, f]) => [
+		key,
+		{ type: 'string' as const, maxLength: f.max, description: `${f.label} (max ${f.max} characters).` },
+	]),
+);
+
+/** A validated form proposal (the registry decides what may be proposed). */
+function formProposal(
+	target: FormTarget,
+	action: 'populate_form' | 'propose_rewrite_test',
+	raw: Record<string, string | number | undefined>,
+	reason: string | number | undefined,
+	scanId: string | null,
+): ToolOutput {
+	const given = Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'string' && v.trim()));
+	const v = validateFormFields(target, given);
+	if (!v.ok) throw new ServiceError('invalid_input', v.error);
+	return {
+		data: {
+			proposed: true,
+			applied: false,
+			target,
+			fields: v.fields,
+			message: 'The user sees a preview with an Apply button. Nothing changes until they press it; nothing is submitted for them.',
+		},
+		cards: [
+			{
+				kind: 'form_action',
+				action,
+				target,
+				fields: v.fields,
+				reason: String(reason ?? ''),
+				requiresConfirmation: true,
+				scanId,
+			},
+		],
+	};
 }
 
 export const TOOLS: AgentTool[] = [
@@ -113,7 +169,7 @@ export const TOOLS: AgentTool[] = [
 		name: 'get_human_understanding',
 		label: 'Reading human understanding findings',
 		description:
-			'Human Understanding findings of a saved scan: what the site seems to be, value proposition, likely audience, visitor confusions, top issues with fixes (and whether the user marked them done), and suggested headline, subheadline and call to action.',
+			'Human Understanding findings of a saved scan: the Human Understanding score with its rubric breakdown (or breakdownNote when the scan used legacy scoring), what the site seems to be, value proposition, likely audience, visitor confusions, issues (id, category, severity, evidence, fix, marked done) and suggested headline, subheadline and call to action.',
 		inputSchema: {
 			type: 'object',
 			properties: { scan_id: SCAN_ID_PROP, domain: DOMAIN_PROP },
@@ -128,7 +184,7 @@ export const TOOLS: AgentTool[] = [
 		name: 'get_ai_understanding',
 		label: 'Reading AI understanding findings',
 		description:
-			'AI Understanding findings of a saved scan: how an AI system summarises the business, how an indexer reads it, missing keywords, structured-data suggestions, AI score and the technical score stored at scan time. This is not a measurement of AI search visibility.',
+			'AI Understanding findings of a saved scan: the AI Understanding score with its rubric breakdown (or breakdownNote for legacy scans), how an AI system summarises the business, how an indexer reads it, missing keywords, structure fixes, technical checks stored at scan time (when available) and AI Understanding issues. This is NOT a measurement of AI search visibility.',
 		inputSchema: {
 			type: 'object',
 			properties: { scan_id: SCAN_ID_PROP, domain: DOMAIN_PROP },
@@ -143,7 +199,7 @@ export const TOOLS: AgentTool[] = [
 		name: 'get_scan_history',
 		label: 'Reading your scan history',
 		description:
-			'Saved scans, newest first, with their scores. Use it to compare scans of the same site over time.',
+			'Saved scans, newest first, with their scores and scoring version. Use it to compare scans of the same site over time. Scores with different scoringVersion values use different methods and are not directly comparable.',
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -184,7 +240,7 @@ export const TOOLS: AgentTool[] = [
 		name: 'get_recommendations',
 		label: 'Reading the action plan',
 		description:
-			'The saved action plan of a scan: prioritised steps with impact, effort and details, in the order the scan gave them.',
+			'The saved action plan of a scan (steps with impact, effort and details) and its issues in priority order (severity, then impact, then effort).',
 		inputSchema: {
 			type: 'object',
 			properties: { scan_id: SCAN_ID_PROP, domain: DOMAIN_PROP },
@@ -241,22 +297,119 @@ export const TOOLS: AgentTool[] = [
 			};
 		},
 	},
+
+	{
+		name: 'get_issue',
+		label: 'Reading the selected issue',
+		description:
+			'One issue of a saved scan by its id (from the context block or an earlier tool result): title, category, severity, evidence with its confidence, why it matters and the fix.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				scan_id: { ...SCAN_ID_PROP, description: 'The scan the issue belongs to.' },
+				issue_id: { type: 'string', minLength: 1, maxLength: 80, description: 'The issue id, e.g. "issue-0".' },
+			},
+			required: ['scan_id', 'issue_id'],
+			additionalProperties: false,
+		},
+		run: async (scope, input) => ({ data: await getIssue(scope, String(input.scan_id), String(input.issue_id)) }),
+	},
+	{
+		name: 'get_plan_options',
+		label: 'Reading the plans',
+		description:
+			"AriClear's plans (price, websites, paid features, Ari messages per day) and the user's current plan. Read-only: it cannot change a plan or billing.",
+		inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+		run: async (scope) => ({ data: await getPlanOptions(scope) }),
+	},
+	{
+		name: 'open_report',
+		label: 'Finding the report',
+		description:
+			'Show the user a button that opens one of their saved reports. Use when the user wants to go to a report. Only works for scans in this account.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				scan_id: { ...SCAN_ID_PROP, description: 'The scan whose report to open.' },
+				reason: { type: 'string', minLength: 3, maxLength: 200, description: 'One short sentence the user sees.' },
+			},
+			required: ['scan_id', 'reason'],
+			additionalProperties: false,
+		},
+		run: async (scope, input) => {
+			const s = await getScanOverview(scope, String(input.scan_id));
+			return {
+				data: { shown: true, scanId: s.scanId, domain: s.domain, reportPath: s.reportPath },
+				cards: [{ kind: 'report_link', scanId: s.scanId, domain: s.domain, createdAt: s.createdAt, reason: String(input.reason) }],
+			};
+		},
+	},
+	{
+		name: 'propose_scan_url_fill',
+		label: 'Preparing the scan form',
+		description:
+			'Propose a website address for the scan form on the new-scan page. Shows the user a preview with an Apply button; nothing is filled or scanned until they act. Prefer propose_scan when the user wants the scan run.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				url: { type: 'string', minLength: 3, maxLength: 2048, description: 'The website address, e.g. "https://example.com".' },
+				reason: REASON_PROP,
+			},
+			required: ['url', 'reason'],
+			additionalProperties: false,
+		},
+		run: async (scope, input) => formProposal('scan_url', 'populate_form', { url: input.url }, input.reason, null),
+	},
+	{
+		name: 'propose_rewrite_fill',
+		label: 'Preparing your rewrite',
+		description:
+			'Propose new hero copy for the "Test your rewrite" form on a report page: headline, subheadline and call to action. The user previews the values and presses Apply (they can undo). With mode "fill_and_test" the card also offers a button to score the rewrite, which the user must press. Never claims the copy was applied or tested.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				headline: { type: 'string', minLength: 1, maxLength: 200, description: 'Headline (max 200 characters).' },
+				subheadline: { type: 'string', maxLength: 400, description: 'Subheadline (max 400 characters).' },
+				cta: { type: 'string', maxLength: 80, description: 'Button text (max 80 characters).' },
+				scan_id: { ...SCAN_ID_PROP, description: 'The report whose rewrite form to fill (the report in view).' },
+				mode: { type: 'string', enum: ['fill', 'fill_and_test'], description: '"fill" (default) or "fill_and_test".' },
+				reason: REASON_PROP,
+			},
+			required: ['headline', 'reason'],
+			additionalProperties: false,
+		},
+		run: async (scope, input) => {
+			let scanId: string | null = null;
+			if (str(input.scan_id)) scanId = (await getScanOverview(scope, String(input.scan_id))).scanId;
+			return formProposal(
+				'website_rewrite',
+				input.mode === 'fill_and_test' ? 'propose_rewrite_test' : 'populate_form',
+				{ headline: input.headline, subheadline: input.subheadline, cta: input.cta },
+				input.reason,
+				scanId,
+			);
+		},
+	},
+	{
+		name: 'propose_brand_fill',
+		label: 'Preparing the brand check form',
+		description:
+			'Propose values for the brand alignment form: website, business name, and the handle and bio of each social profile. Only use text the user gave you or that is in their saved scans; never invent a profile or handle. The user previews and applies; the check runs only when they press its button.',
+		inputSchema: {
+			type: 'object',
+			properties: { ...BRAND_PROPS, reason: REASON_PROP },
+			required: ['reason'],
+			additionalProperties: false,
+		},
+		run: async (_scope, input) => {
+			const { reason, ...fields } = input;
+			return formProposal('brand_check', 'populate_form', fields, reason, null);
+		},
+	},
 ];
 
 /** https:// added to a bare domain; null for anything that is not http(s). */
-export function toHttpUrl(raw: string): string | null {
-	let v = raw.trim();
-	if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = `https://${v}`;
-	try {
-		const u = new URL(v);
-		if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-		if (u.username || u.password) return null;
-		if (!u.hostname.includes('.')) return null;
-		return u.toString();
-	} catch {
-		return null;
-	}
-}
+export const toHttpUrl = safeHttpUrl;
 
 export function findTool(name: string): AgentTool | undefined {
 	return TOOLS.find((t) => t.name === name);

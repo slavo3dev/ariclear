@@ -5,8 +5,8 @@
 
 import { NextResponse } from 'next/server';
 import { supabaseAriClearServer } from '@/lib/supabase/auth/server';
-import { handleChat } from '@/lib/agent/chat';
-import { createLogger, errorCode } from '@/lib/logger';
+import { causeOf, handleChat } from '@/lib/agent/chat';
+import { createLogger } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 // Up to AI_AGENT_MAX_STEPS model calls (default 6) for one message.
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
 		}
 		return await handleChat(req, user.id, supabase);
 	} catch (err) {
-		log.error('chat failed', { code: errorCode(err) });
+		log.error('chat failed', { cause: causeOf(err) });
 		return NextResponse.json({ error: 'Ari could not answer right now. Please try again.' }, { status: 500 });
 	}
 }

@@ -1,0 +1,11 @@
+{
+	"_about": "Labelled fixtures for the scoring eval (scripts/eval/run.ts --set=fixtures) and offline tests. Labels are tiers per pillar: high >= 65, mid 40-64, low <= 39. Labelled by the Phase 02.2 author from the rubric's level descriptions, NOT by independent raters: treat them as a starting point and have a second person relabel them. 'side' sets what robots.txt, sitemap and llms.txt returned (yes / no / unknown), since fixtures are scored offline.",
+	"sites": [
+		{ "file": "strong-plumber.html", "url": "https://riverbend-plumbing.example/", "kind": "local service", "expect": { "human": "high", "ai": "high" }, "side": { "robots": "yes", "sitemap": "yes", "llms": "no" } },
+		{ "file": "strong-saas.html", "url": "https://tallyhook.example/", "kind": "saas", "expect": { "human": "high", "ai": "high" }, "side": { "robots": "yes", "sitemap": "yes", "llms": "yes" } },
+		{ "file": "average-bakery.html", "url": "https://golden-crumb.example/", "kind": "local food", "expect": { "human": "mid", "ai": "low" }, "side": { "robots": "no", "sitemap": "no", "llms": "no" } },
+		{ "file": "average-consultancy.html", "url": "https://northgate-advisory.example/", "kind": "professional services", "expect": { "human": "mid", "ai": "mid" }, "side": { "robots": "yes", "sitemap": "yes", "llms": "no" } },
+		{ "file": "weak-agency.html", "url": "https://visionary-agency.example/", "kind": "agency", "expect": { "human": "low", "ai": "low" }, "side": { "robots": "no", "sitemap": "no", "llms": "no" } },
+		{ "file": "weak-salon.html", "url": "https://bella-salon.example/", "kind": "local beauty", "expect": { "human": "low", "ai": "low" }, "side": { "robots": "no", "sitemap": "no", "llms": "no" } }
+	]
+}

@@ -20,7 +20,7 @@ export function GET() {
 
 > ${SITE_DESCRIPTION}
 
-${SITE_NAME} reads a website's homepage twice: as a first-time human visitor with five seconds, and as an AI assistant or search crawler trying to classify the business. It returns a Human clarity score, an AI readability score, the specific problems behind each, a rewritten headline, subheadline and call to action, and a prioritised action plan.
+${SITE_NAME} reads a website's homepage twice: as a first-time human visitor with five seconds, and as an AI assistant or search crawler trying to classify the business. It returns a Human Understanding score, an AI Understanding score (each with a per-criterion breakdown), the specific problems behind each, a rewritten headline, subheadline and call to action, and a prioritised action plan. It does not measure whether AI assistants mention or cite a site (AI Visibility is not measured yet).
 
 ## Who it is for
 Founders, small businesses, marketers and agencies who want visitors and AI tools (ChatGPT, Perplexity, Google AI answers) to understand what their site offers.

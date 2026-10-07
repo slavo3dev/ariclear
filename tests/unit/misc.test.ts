@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fence } from '@/lib/analysis/untrusted';
-import { averageScores, scoreGap } from '@/lib/analysis/combineReports';
+import { scoreGap } from '@/lib/analysis/combineReports';
 import { aiLimits } from '@/lib/ai/limits';
 import { rateLimit, rateLimitAll } from '@/lib/security/rateLimit';
 import { cleanBrandResult } from '@/lib/brand/alignment';
@@ -19,9 +19,8 @@ describe('prompt-injection fencing', () => {
 });
 
 describe('two-model score maths', () => {
-	it('averages and measures the gap in code', () => {
-		expect(averageScores({ clarity: 50, ai: 55 }, { clarity: 61, ai: 66 })).toEqual({ clarity: 56, ai: 61 });
-		expect(scoreGap({ clarity: 10, ai: 50 }, { clarity: 40, ai: 52 })).toBe(30);
+	it('measures the gap between reviewers in code', () => {
+		expect(scoreGap({ human: 10, ai: 50 }, { human: 40, ai: 52 })).toBe(30);
 	});
 });
 

@@ -104,7 +104,7 @@ describe('Claude adapter', () => {
 		expect(texts.join('')).toBe('Let me check.');
 		expect(turn.stop).toBe('tool_use');
 		expect(turn.toolCalls).toEqual([{ id: 'toolu_1', name: 'get_latest_scan', input: { domain: 'example.com' } }]);
-		expect(turn.usage).toEqual({ inputTokens: 312, outputTokens: 40, cacheReadTokens: 300 });
+		expect(turn.usage).toEqual({ inputTokens: 312, outputTokens: 40, cacheReadTokens: 300, cacheWriteTokens: 0 });
 		// The thinking block is kept, with its signature, for replay.
 		const content = turn.assistant.content as Array<Record<string, unknown>>;
 		expect(content[0]).toMatchObject({ type: 'thinking', signature: 'sig-abc' });

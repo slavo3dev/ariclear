@@ -12,8 +12,8 @@ import {
 	loadDisplayMessages,
 	renameConversation,
 } from '@/lib/agent/conversations';
-import { conversationsRateLimit } from '@/lib/agent/chat';
-import { createLogger, errorCode } from '@/lib/logger';
+import { causeOf, conversationsRateLimit, unavailableResponse } from '@/lib/agent/chat';
+import { createLogger } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -35,8 +35,7 @@ async function signedIn() {
 const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 const limited = () => NextResponse.json({ error: 'Too many requests. Please wait a moment.' }, { status: 429 });
 const notFound = () => NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
-const unavailable = () =>
-	NextResponse.json({ error: 'Conversations are not available right now.' }, { status: 503 });
+const unavailable = (cause: string) => unavailableResponse(cause, 'Conversations are not available right now.');
 
 export async function GET(_req: Request, { params }: Ctx) {
 	try {
@@ -50,8 +49,9 @@ export async function GET(_req: Request, { params }: Ctx) {
 		const messages = await loadDisplayMessages(scope, conversation.id);
 		return NextResponse.json({ conversation, messages });
 	} catch (err) {
-		log.error('get failed', { code: errorCode(err) });
-		return unavailable();
+		const cause = causeOf(err);
+		log.error('get failed', { cause });
+		return unavailable(cause);
 	}
 }
 
@@ -69,8 +69,9 @@ export async function PATCH(req: Request, { params }: Ctx) {
 		if (!conversation) return notFound();
 		return NextResponse.json({ conversation });
 	} catch (err) {
-		log.error('rename failed', { code: errorCode(err) });
-		return unavailable();
+		const cause = causeOf(err);
+		log.error('rename failed', { cause });
+		return unavailable(cause);
 	}
 }
 
@@ -83,7 +84,8 @@ export async function DELETE(_req: Request, { params }: Ctx) {
 		if (!(await deleteConversation(s.user.id, id))) return notFound();
 		return NextResponse.json({ deleted: true });
 	} catch (err) {
-		log.error('delete failed', { code: errorCode(err) });
-		return unavailable();
+		const cause = causeOf(err);
+		log.error('delete failed', { cause });
+		return unavailable(cause);
 	}
 }

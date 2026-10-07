@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'react-hot-toast';
-import type { ChecklistItem, ScanReport } from '@/lib/report/types';
+import type { CanonicalReport } from '@/lib/report/canonical';
 import { track } from '@/lib/analytics';
 
 export function LockedFeature({
@@ -63,10 +63,8 @@ export function PdfDownloadButton({
 			const json = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(json.message ?? json.error ?? 'Failed');
 			const { downloadScanPdf } = await import('@/lib/report/pdf');
-			await downloadScanPdf(
-				json.report as ScanReport,
-				json.checklist as ChecklistItem[],
-			);
+			if (!json.report) throw new Error('Failed');
+			await downloadScanPdf(json.report as CanonicalReport);
 			toast.success('PDF report downloaded!', { id: toastId });
 			track('pdf_download', {});
 		} catch (e) {

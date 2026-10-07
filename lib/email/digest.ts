@@ -1,13 +1,15 @@
 // lib/email/digest.ts
 // The re-scan digest: "your score moved from X to Y, top fix left".
+// Scores from different scoring versions (lib/scoring/types) are not
+// directly comparable, so the email says so instead of showing a change.
 
 import { SITE_URL } from '@/lib/site';
 
 export type DigestInput = {
 	domain: string;
 	scanId: string;
-	before: { overall: number; human: number; ai: number } | null;
-	after: { overall: number; human: number; ai: number };
+	before: { overall: number; human: number; ai: number; version?: number } | null;
+	after: { overall: number; human: number; ai: number; version?: number };
 	/** First issue on the new scan that is not ticked off. */
 	topFix: string | null;
 	unsubscribeUrl: string;
@@ -23,7 +25,10 @@ function moved(from: number, to: number): string {
 
 export function buildDigest(input: DigestInput) {
 	const link = `${SITE_URL}/scan/${input.scanId}`;
-	const { before, after } = input;
+	const { after } = input;
+	// Different methodology: show the new score without a "change".
+	const comparable = !input.before || (input.before.version ?? 1) === (after.version ?? 1);
+	const before = comparable ? input.before : null;
 
 	const headline = before
 		? `Your ${input.domain} score ${moved(before.overall, after.overall)}`
@@ -33,8 +38,10 @@ export function buildDigest(input: DigestInput) {
 		headline + '.',
 		'',
 		before
-			? `Clarity: ${before.human} → ${after.human} · AI readability: ${before.ai} → ${after.ai}`
-			: `Clarity: ${after.human} · AI readability: ${after.ai}`,
+			? `Human Understanding: ${before.human} → ${after.human} · AI Understanding: ${before.ai} → ${after.ai}`
+			: `Human Understanding: ${after.human} · AI Understanding: ${after.ai}${
+					comparable ? '' : ' (scored with our updated method, so it is not directly comparable with your previous score)'
+				}`,
 		'',
 		input.topFix ? `Top fix left: ${input.topFix}` : 'No open issues. Nice work.',
 		'',

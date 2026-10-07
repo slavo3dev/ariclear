@@ -109,7 +109,13 @@ export async function POST(req: Request) {
 			);
 		}
 
-		return NextResponse.json({ ...scan.report, scanId: saved.scanId });
+		// The report lives at /scan/[id]; the response carries the id and the
+		// scores (computed by the rubric) for the client's analytics.
+		return NextResponse.json({
+			scanId: saved.scanId,
+			scoringVersion: scan.analysis.scoringVersion,
+			scores: scan.scores,
+		});
 	} catch (err) {
 		if (err instanceof ScanError) {
 			return NextResponse.json(

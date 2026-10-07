@@ -97,12 +97,16 @@ describe('executeTool', () => {
 		const h = await executeTool(scope(), 'get_human_understanding', {});
 		expect(h.ok && h.data).toMatchObject({
 			scanId: MINE,
-			humanScore: 52,
+			humanUnderstandingScore: 52,
+			scoring: { version: 1 },
+			// Legacy scan: no breakdown is invented, and no category or severity.
+			breakdown: null,
 			visitorConfusions: ['Which areas do you serve?'],
-			topIssues: [{ issue: 'No service area', markedDone: true }],
+			issues: [{ title: 'No service area', markedDone: true, category: null, severity: null }],
 		});
+		expect(h.ok && (h.data as { breakdownNote: string }).breakdownNote).toMatch(/unavailable/);
 		const a = await executeTool(scope(), 'get_ai_understanding', { scan_id: OLDER });
-		expect(a.ok && a.data).toMatchObject({ scanId: OLDER, aiScore: 64, structuredDataSuggestions: ['Add LocalBusiness JSON-LD'] });
+		expect(a.ok && a.data).toMatchObject({ scanId: OLDER, aiUnderstandingScore: 64, structureFixes: ['Add LocalBusiness JSON-LD'], breakdown: null });
 	});
 
 	it('returns the saved action plan as a card', async () => {

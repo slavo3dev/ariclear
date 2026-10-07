@@ -9,10 +9,13 @@ import toast from "react-hot-toast";
 import {
   Navbar,
   SiteFooter,
+  useAriPageContext,
   useAuth
 } from "@ariclear/components";
 import { ScoreTrend } from "./ScoreTrend";
 import { scoreChip } from '@/lib/score';
+import { scoringVersionOf } from '@/lib/report/canonical';
+import { scoresComparable, scoringLabel } from '@/lib/scoring/types';
 
 type Scan = {
   id: string;
@@ -26,6 +29,9 @@ type Scan = {
   updated_at: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   issues: any[];
+  /** Absent before migration 20261205000000; read through scoringVersionOf. */
+  scoring_version?: number | null;
+  analysis?: unknown;
 };
 
 type Stats = {
@@ -72,6 +78,7 @@ export default function HistoryPage() {
   const [sortBy, setSortBy] = useState<'date' | 'score'>('date');
   const [expandedDomains, setExpandedDomains] = useState<Set<string>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  useAriPageContext({ pageType: 'history' });
 
   // Auth guard
   useEffect(() => {
@@ -485,8 +492,16 @@ export default function HistoryPage() {
                                 {scan.overall_score}
                               </span>
                               <span className="text-xs text-choco-500">
-                                H: {scan.human_score} · AI: {scan.ai_score}
+                                Human Understanding {scan.human_score} · AI Understanding {scan.ai_score}
                               </span>
+                              {!scoresComparable(scoringVersionOf(scan), scoringVersionOf(latestScan)) && (
+                                <span
+                                  className="text-[11px] text-choco-500 bg-choco-50 rounded-full px-2 py-0.5 ring-1 ring-choco-100"
+                                  title="Scored with an earlier method. Not directly comparable with the latest scan."
+                                >
+                                  {scoringLabel(scoringVersionOf(scan))}
+                                </span>
+                              )}
                               {scan.issues?.length > 0 && (
                                 <span className="text-xs text-red-600 bg-red-50 rounded-full px-2 py-0.5 ring-1 ring-red-200">
                                   {scan.issues.length} issue{scan.issues.length !== 1 ? 's' : ''}

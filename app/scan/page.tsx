@@ -12,6 +12,8 @@ import {
 	useAuth,
 	AuthModal,
 	usePreorder,
+	useAriForm,
+	useAriPageContext,
 } from '@ariclear/components';
 import { getTierLabel } from '@/lib/plans';
 import { httpReason, track } from '@/lib/analytics';
@@ -34,44 +36,18 @@ type LimitStatus = PublicEntitlements & {
 	limitReached: boolean;
 };
 
+/** POST /api/analyze: `{ scanId, scoringVersion, scores }` on success, or an error. */
 type AnalyzeResponse = {
-	human?: {
-		clarityScore?: number;
-		whatItSeemsLike?: string;
-		oneSentenceValueProp?: string;
-		bestGuessAudience?: string;
-		confusions?: string[];
-		topIssues?: { issue: string; whyItHurts: string; fix: string }[];
-	};
-	ai?: {
-		aiSeoScore?: number;
-		aiSummary?: string;
-		indexerRead?: string;
-		missingKeywords?: string[];
-		structuredDataSuggestions?: string[];
-	};
-	copy?: {
-		suggestedHeadline?: string;
-		suggestedSubheadline?: string;
-		suggestedCTA?: string;
-	};
-	plan?: {
-		nextSteps?: {
-			title: string;
-			impact: 'high' | 'medium' | 'low';
-			effort: 'low' | 'medium' | 'high';
-			details: string;
-		}[];
-	};
-	prompts?: {
-		aiSeoPrompt?: string;
-	};
 	error?: string;
 	errorCode?: ErrorCode;
 	message?: string;
 	requiresUpgrade?: boolean;
 	/** Id of the saved scan (set by /api/analyze on success). */
 	scanId?: string;
+	/** Scoring methodology version (lib/scoring/types). */
+	scoringVersion?: number;
+	/** Scores computed in code (lib/scoring). */
+	scores?: { overall: number; human: number; ai: number; technical: number | null };
 	limit?: number;
 	current?: number;
 	tier?: string;
@@ -160,7 +136,7 @@ const TWO_MODEL_STEPS: OverlayStep[] = [
 	{
 		label: 'GPT review',
 		ms: 20000,
-		status: 'GPT is reviewing your clarity and AI-SEO',
+		status: 'GPT is reviewing your Human Understanding and AI Understanding',
 		quote: { text: 'If it is not clear, it is not yet true.', by: 'AriClear mantra' },
 	},
 	{
@@ -421,6 +397,15 @@ export default function ScanPage() {
 	const [limitLoading, setLimitLoading] = useState(false);
 
 	const cleanedUrl = useMemo(() => targetUrl.trim(), [targetUrl]);
+
+	// Ari: this page and its URL form (Ari can propose a URL; the user applies it).
+	useAriPageContext({ pageType: 'scan_new' });
+	useAriForm('scan_url', {
+		getValues: () => ({ url: targetUrl }),
+		setValues: (v) => {
+			if (typeof v.url === 'string') setTargetUrl(v.url);
+		},
+	});
 	const isAtLimit = limitStatus?.limitReached ?? false;
 
 	const canAnalyze = useMemo(
@@ -521,8 +506,9 @@ export default function ScanPage() {
 			track('scan_complete', {
 				plan,
 				two_model: twoModel,
-				clarity_score: json.human?.clarityScore,
-				ai_seo_score: json.ai?.aiSeoScore,
+				// GA4 parameter names are kept so existing reports keep working.
+				clarity_score: json.scores?.human,
+				ai_seo_score: json.scores?.ai,
 			});
 
 			// /api/analyze saves the scan itself and returns its id.

@@ -4,8 +4,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAriClearServer } from '@/lib/supabase/auth/server';
 import { listConversations } from '@/lib/agent/conversations';
-import { conversationsRateLimit } from '@/lib/agent/chat';
-import { createLogger, errorCode } from '@/lib/logger';
+import { causeOf, conversationsRateLimit, unavailableResponse } from '@/lib/agent/chat';
+import { createLogger } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -28,7 +28,8 @@ export async function GET() {
 		const conversations = await listConversations({ userId: user.id, db: supabase });
 		return NextResponse.json({ conversations });
 	} catch (err) {
-		log.error('list failed', { code: errorCode(err) });
-		return NextResponse.json({ error: 'Conversations are not available right now.' }, { status: 503 });
+		const cause = causeOf(err);
+		log.error('list failed', { cause });
+		return unavailableResponse(cause, 'Conversations are not available right now.');
 	}
 }

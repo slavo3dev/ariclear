@@ -34,7 +34,7 @@ function fakeModel(script: Script) {
 				toolCalls: step.toolCalls ?? [],
 				stop: step.stop ?? (step.toolCalls?.length ? 'tool_use' : 'end'),
 				model: 'fake-1',
-				usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 50 },
+				usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 50, cacheWriteTokens: 20 },
 			};
 		},
 		userMessage: (texts) => ({ role: 'user', content: texts }),
@@ -124,11 +124,45 @@ describe('runAgent', () => {
 		expect(calls.map((c) => c.finalStep)).toEqual([false, false, true]);
 	});
 
+	it('does not save a turn stopped after a tool round (no dangling tool call)', async () => {
+		const controller = new AbortController();
+		const { model } = fakeModel([
+			{ toolCalls: [{ id: 't1', name: 'get_latest_scan', input: {} }] },
+			new AgentModelError('Stopped.', 'provider_aborted'),
+		]);
+		const events: AgentStreamEvent[] = [];
+		const db = fakeDb({ scans: [scanRow({ id: SCAN, user_id: userId })] });
+		const res = await runAgent({
+			model,
+			scope: { userId, db: db as never },
+			system: 'system',
+			history: [],
+			userTexts: ['q'],
+			userDisplay: 'q',
+			maxSteps: 6,
+			emit: (e) => events.push(e),
+			signal: controller.signal,
+		});
+		expect(res.complete).toBe(false);
+		expect(res.messages).toEqual([]);
+	});
+
+	it('saves cache token counts on assistant rows and totals them', async () => {
+		const { model } = fakeModel([{ text: 'Hello.' }]);
+		const { promise } = run(model);
+		const res = await promise;
+		expect(res.complete).toBe(true);
+		expect(res.messages[1]).toMatchObject({ role: 'assistant', cacheReadTokens: 50, cacheWriteTokens: 20, hasToolCalls: false });
+		expect(res.usage).toMatchObject({ cacheReadTokens: 50, cacheWriteTokens: 20, steps: 1 });
+	});
+
 	it('does not save a refused turn', async () => {
 		const { model } = fakeModel([{ text: '', stop: 'refusal' }]);
 		const { promise, events } = run(model);
 		const res = await promise;
-		expect(res.messages.map((m) => m.role)).toEqual(['user']);
+		// Not saved at all: no unanswered question in the history.
+		expect(res.messages).toEqual([]);
+		expect(res.complete).toBe(false);
 		expect(events.at(-1)).toMatchObject({ type: 'error' });
 	});
 
@@ -137,7 +171,7 @@ describe('runAgent', () => {
 		const { promise, events } = run(model);
 		const res = await promise;
 		expect(events.some((e) => e.type === 'tool_start')).toBe(false);
-		expect(res.messages.map((m) => m.role)).toEqual(['user']);
+		expect(res.messages).toEqual([]);
 	});
 
 	it('reports a model failure with a safe message', async () => {
@@ -145,7 +179,7 @@ describe('runAgent', () => {
 		const { promise, events } = run(model);
 		const res = await promise;
 		expect(events).toEqual([{ type: 'error', message: 'Ari is busy right now. Please try again in a minute.' }]);
-		expect(res.messages).toHaveLength(1);
+		expect(res.messages).toEqual([]);
 
 		const other = fakeModel([new Error('socket hang up with secret details')]);
 		const r2 = run(other.model);
