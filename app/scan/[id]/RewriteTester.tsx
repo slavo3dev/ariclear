@@ -308,7 +308,7 @@ export function RewriteTester({
 					<p className='text-[11px] text-choco-400'>
 						{result.baselineSource === 'live'
 							? 'Both versions were scored together on first-screen copy only, so the comparison is fair. This is not your full scan score.'
-							: 'Your live page could not be read, so "Today" uses your saved clarity score. Compare with care.'}
+							: 'Your live page could not be read, so "Today" uses your saved Human Understanding score. Compare with care.'}
 					</p>
 				</div>
 			)}

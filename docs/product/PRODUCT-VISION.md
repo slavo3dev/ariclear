@@ -1,6 +1,6 @@
 # Product vision: AriClear 2.0
 
-**Owner:** Prototype.NEXT LLC · **Status:** direction agreed. Phase 01 = foundation; Phase 02 = Ari Agent foundation (beta). AI Visibility is **not built**.
+**Owner:** Prototype.NEXT LLC · **Status:** direction agreed. Phase 01 = foundation; Phase 02 = Ari Agent foundation (beta); Phase 02.2 = QA remediation, rubric scoring v2, Ari on every page. AI Visibility is **not built**.
 
 Official positioning (Phase 02 addendum): three independent pillars, **Human Understanding**, **AI Understanding** and **AI Visibility**, reached through two interaction models, the **dashboard** and **Ari Agent**. Details: [PRODUCT-PILLARS.md](PRODUCT-PILLARS.md), [ARI-AGENT.md](ARI-AGENT.md).
 
@@ -13,9 +13,9 @@ AriClear audits a single homepage. It asks whether a first-time visitor can tell
 
 See [CURRENT-ARCHITECTURE.md](../architecture/CURRENT-ARCHITECTURE.md).
 
-- **Ari Agent (beta, Phase 02):** a chat at `/agent` that explains saved scans, compares them, prioritises fixes, helps rewrite copy and can propose a new scan. It goes live once its migration is applied.
+- **Ari Agent (beta, Phase 02/02.2):** a chat at `/agent` and in a side panel on every signed-in page. It explains saved scans and single issues, compares scans (same scoring version only), prioritises fixes, helps rewrite copy, proposes values for forms (the user applies them) and can propose a new scan. It goes live once its migrations are applied.
 
-**What it does not do today:** it never checks what AI assistants actually say. The "AI-SEO" score is a model's opinion of the page text.
+**What it does not do today:** it never checks what AI assistants actually say. The AI Understanding Score measures whether the page can be read and classified (rubric points: two criteria assessed with quoted evidence, four measured from the HTML, robots.txt, sitemap and llms.txt). It is not a measure of AI visibility.
 
 ## Where we are going (PROPOSED)
 

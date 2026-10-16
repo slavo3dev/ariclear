@@ -3,7 +3,7 @@
 Ari Agent is AriClear's conversational layer. It connects the existing capabilities through chat. It is **not** a separate product, and it does **not** have its own analysis engine: it uses the same services, data, permissions and plan limits as the dashboard.
 
 Status labels:
-- **IMPLEMENTED (beta):** built in Phase 02. It goes live once the owner applies migration `20261204000000_ari_agent.sql`.
+- **IMPLEMENTED (beta):** built in Phase 02 and extended in Phase 02.2 (assistant on every page, form help). It goes live once the owner applies migrations `20261204000000_ari_agent.sql` and `20261205000000_scoring_v2_and_agent_turns.sql`. Their absence is the cause of the production 503.
 - **PLANNED:** on the roadmap, not built.
 
 Architecture: [AGENT-ARCHITECTURE.md](../architecture/AGENT-ARCHITECTURE.md).
@@ -28,9 +28,14 @@ Both use the same data and limits. The direct URL scan on `/scan` is unchanged. 
 - **Rewrite website content:** headlines, descriptions and calls to action, as text to paste. Ari never edits the website.
 - **Show structured results:** score cards, a history table and the action plan, each linking to the report.
 - **Propose a new scan:** a card with a "Run this scan" button. Nothing runs until the user presses it, and then it is a normal scan with the usual plan limits.
+- **Explain one issue** (`get_issue`): its evidence, why it matters and how to fix it. Opened from "Ask Ari about this issue" on the report.
+- **Explain the score breakdown:** the points per criterion for v2 scans. For older scans Ari says that no breakdown was stored, instead of inventing one. It never compares scores from different scoring versions.
+- **Help fill forms (Phase 02.2):** Ari proposes values for the scan URL form, the rewrite tester (headline, subheadline, CTA) and the brand check. A card shows the values; the user presses **Apply**, chooses Replace or Keep for text already typed, and can **Undo**. Ari never submits a form or runs anything; the user presses the form's own button.
+- **Plans and navigation:** explains the plans (`get_plan_options`) and links to a report (`open_report`).
 
 ## Where to find Ari
 
+- **Everywhere (Phase 02.2):** a floating "Ask Ari" button on signed-in pages opens a resizable side panel (a drawer on mobile). It shares conversations with `/agent` ("Expand" opens the full page), shows which page it is looking at, and suggests questions for that page: dashboard, new scan, report, a selected issue, history, brand check, pricing. See [AGENTIC-UI.md](../architecture/AGENTIC-UI.md).
 - **Navigation:** "Ask Ari" in the signed-in nav, which opens `/agent`.
 - **Dashboard:** "What should I improve next?"
 - **Scan report:** "Explain this report", "Help me fix the top issue", "Compare with my previous scan". These open Ari focused on that scan.
@@ -44,7 +49,7 @@ Both use the same data and limits. The direct URL scan on `/scan` is unchanged. 
 | Competitor comparison | PLANNED |
 | Monitoring and alerts set up from chat | PLANNED; will need explicit approval |
 | Changing the website, plan, billing or settings | not planned for the agent |
-| Running a scan by itself | never: the user presses the button |
+| Running a scan or submitting a form by itself | never: the user presses the button |
 
 ## Limits and cost
 

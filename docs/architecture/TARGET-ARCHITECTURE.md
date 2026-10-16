@@ -1,6 +1,6 @@
 # Target architecture (PROPOSED: NOT IMPLEMENTED)
 
-> **Everything in this document is a proposal** unless a line says IMPLEMENTED. What exists today is in [CURRENT-ARCHITECTURE.md](CURRENT-ARCHITECTURE.md). The Ari Agent layer (Phase 02) is IMPLEMENTED (beta) and described in [AGENT-ARCHITECTURE.md](AGENT-ARCHITECTURE.md). Decisions marked **OPEN** need the owner's approval before the AI Visibility work (Phase 04) starts.
+> **Everything in this document is a proposal** unless a line says IMPLEMENTED. What exists today is in [CURRENT-ARCHITECTURE.md](CURRENT-ARCHITECTURE.md). The Ari Agent layer (Phase 02, extended in 02.2) is IMPLEMENTED (beta) and described in [AGENT-ARCHITECTURE.md](AGENT-ARCHITECTURE.md) and [AGENTIC-UI.md](AGENTIC-UI.md). Rubric scoring v2 is IMPLEMENTED: [SCORING-ENGINE.md](SCORING-ENGINE.md). Decisions marked **OPEN** need the owner's approval before the AI Visibility work (Phase 04) starts.
 
 **Product frame (Phase 02 addendum):** three pillars (Human Understanding, AI Understanding, AI Visibility) and two interaction models (dashboard, Ari Agent) over **one service layer**. AI Visibility is added next to the understanding pillars; it never replaces them. See [PRODUCT-PILLARS.md](../product/PRODUCT-PILLARS.md).
 
@@ -105,6 +105,12 @@ The criteria are retries, per-account concurrency limits, cost visibility and a 
 | D6 | Answer retention period | Raw answers are large; metrics are small |
 | D7 | Email provider (needed for digests and alerts) | e.g. Resend |
 | D8 | MCP server: when, and which scopes first | Design in AGENT-ARCHITECTURE §7; not before Phase 04 |
+
+**Decided in Phase 02.2:**
+- Scores are rubric points computed in code (scoring v2) and versioned; scores from different versions are never compared.
+- One canonical report model (`lib/report/canonical.ts`) serves the report page, PDF, agent and history; future visibility data is added to it as a separate, measured section.
+- Ari is one assistant with one backend: the side panel and `/agent` share conversations. Page context comes from the browser but is verified on the server before use.
+- Agent form help is proposal-only, through a closed action registry; agents never submit forms.
 
 **Decided in Phase 02:**
 - Ari Agent uses Claude Opus 5.5, through the Messages API with our own loop (provider-independent adapters).

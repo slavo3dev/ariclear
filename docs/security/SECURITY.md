@@ -1,6 +1,6 @@
 # Security
 
-**Status as of Phase 02 (2026-12-03; Phase 01 merged, Phase 02 uncommitted on `main`).** Each control below is marked **implemented** (in code, with tests where noted) or **open**. Update this file whenever a finding is fixed or found (see `AGENTS.md`).
+**Status as of Phase 02.2 (2026-12-05; Phase 01 merged, Phase 02 and 02.2 uncommitted on `main`).** Each control below is marked **implemented** (in code, with tests where noted) or **open**. Update this file whenever a finding is fixed or found (see `AGENTS.md`).
 
 ## 1. Security model
 
@@ -14,7 +14,7 @@
 | Payments | Stripe signature verified on the raw body; plan granted only by the webhook; idempotent on event id and session id; DB errors return 500 so Stripe retries | `app/api/billing/webhook` | implemented, tested (`tests/api/webhook.test.ts`) |
 | SSRF | Every user-supplied URL is fetched through `safeFetch`: http(s) only, ports 80/443, no credentials, DNS resolved and every address must be public, redirects re-checked on each hop, time and size caps | `lib/security/safeFetch.ts` | implemented, tested (`tests/unit/safeFetch.test.ts`) |
 | Prompt injection | Page and user text is fenced as untrusted data with a fixed rule in every system prompt; scores are clamped in code; output is schema-checked and size-capped | `lib/analysis/untrusted.ts`, `scanRow.ts` | implemented, tested |
-| Abuse and cost | Per-minute and per-day limits on every AI endpoint; timeouts and output caps on every model call; daily cap on two-model (Claude Opus) scans | `lib/ai/limits.ts`, `lib/security/rateLimit.ts` | implemented in Phase 01, tested |
+| Abuse and cost | Per-minute and per-day limits on every AI endpoint; timeouts and output caps on every model call; daily cap on two-model (Claude Opus) scans. Since Phase 02.2 the AI endpoints (scan, rewrite test, brand check, demo scan, Ari chat and Ari tool calls) **fail closed**: if the shared limit store errors, or production has none, the request is refused with 503 and no model is called | `lib/ai/limits.ts`, `lib/security/rateLimit.ts` | implemented, tested (`tests/unit/rateLimit-failclosed.test.ts`, `tests/api/analyze.test.ts`) |
 | Errors | Clients receive short, written-for-users messages; raw provider and database errors are never returned | all routes | implemented, tested for analyze, update-password, webhook |
 | Logging | Structured logs with error codes only; no user ids, emails or tokens | `lib/logger.ts` | implemented |
 | Cron | `Bearer CRON_SECRET`, compared in constant time; 503 when unset | `app/api/cron/rescan` | implemented |
@@ -45,11 +45,23 @@
 | Conversation tampering | `agent_*` tables: SELECT own only for clients; writes only by the server with the session's user id; rename and delete check ownership | **controlled** once migration `20261204000000` is applied |
 | Stored chat content | Conversations may contain business details the user types; kept until the user deletes them (or the account is deleted, by cascade) | **open:** retention policy to decide (O12) |
 
+## 2b. Phase 02.2 (QA remediation, global assistant, form actions)
+
+| Risk | Control | Status |
+|---|---|---|
+| `/agent` 503 in production | Root cause confirmed read-only on 2026-12-05: `agent_conversations` / `agent_messages` do not exist (PostgREST `PGRST205`); the key and model are fine. Logs now carry a diagnostic `cause` (`db_missing_table:PGRST205`, `db_permission:42501`, `config_missing:ANTHROPIC_API_KEY`, `provider_<status>`, `rate_limit_store_unavailable`, …) with no ids or raw text; `pnpm agent:doctor` is read-only | **diagnosed**; fixed when the owner applies the migrations (O11) |
+| Page context sent by the browser to Ari (scan id, issue id, domain, form values) used to reach another user's data, or to inject instructions | Two steps: `parsePageContext` accepts only a closed schema; `verifyPageContext` then drops any scan, issue or domain that is not the user's (via `UserScope`). Form values: allowlisted fields only, sensitive-looking keys dropped, size-capped, fenced as untrusted | **controlled**, tested (`tests/unit/agent-context.test.ts`) |
+| Agent writes to forms or submits on its own | Proposals only (`propose_*_fill`): closed action registry (`lib/agent/actions.ts`), fields allowlisted per form, lengths capped, control characters stripped, URLs checked; validated on the server and again on the client; Apply, Replace/Keep and Undo need clicks; nothing is ever submitted by the agent | **controlled**, tested (`tests/unit/agent-actions.test.ts`) |
+| Duplicate or concurrent chat turns (double-click, two tabs) costing twice | Turn lock (`agent_conversations.turn_started_at`, stale after 5 minutes): a second request gets 409 `busy`. Cancelled turns save nothing and release the lock | **controlled**, tested; atomicity verified live on a local database |
+| Cost visibility | Cache read/write tokens stored per message; estimated cost in the `turn` log | implemented |
+| Fabricated findings in scan reports | Quotes verified against the page; unverified quotes removed and the finding marked inferred; absence claims dropped when the text was truncated; technical findings only from measured checks; AI Visibility never shown (not measured) | implemented, tested (`tests/unit/scoring.test.ts`) |
+| Cross-user isolation (live) | Local Supabase with the real Claude API: user B got 404 on user A's conversation (GET/POST/PATCH/DELETE); with B's own token, RLS returned none of A's rows and refused writes; A's scan id planted in B's page context was dropped | verified 2026-12-05 (local) |
+
 ## 3. Open findings
 
 | # | Finding | Severity | Plan |
 |---|---|---|---|
-| O2 | Rate limits fall back to a per-instance memory counter if both Upstash and Supabase fail | Low–medium | Phase 03: fail closed for AI endpoints (scans, brand, Ari Agent) |
+| O2 | Rate limits fall back to a per-instance memory counter if both Upstash and Supabase fail | Low | **Fixed for AI endpoints in Phase 02.2** (fail closed). Non-AI endpoints (auth, PATCH) keep the soft fallback by design |
 | O3 | Sign-up reveals whether an email is registered (409); minimum password length is 6 | Low | Phase 03: neutral sign-up reply; raise minimum to 8 in Supabase Auth settings and in code together |
 | O4 | DNS-rebinding window in `safeFetch` (resolve, then fetch resolves again) | Low | Phase 03: pin the resolved address (custom dispatcher) |
 | O5 | `EMAIL_SIGNING_SECRET` falls back to `CRON_SECRET` | Low | Set a separate `EMAIL_SIGNING_SECRET` in Vercel before email goes live |
@@ -58,9 +70,11 @@
 | O8 | History trend chart is gated in the UI only; the data is the user's own scans | Low (revenue, not data) | Accepted; revisit with the visibility product |
 | O9 | Brand alignment (Claude Haiku) is open to free accounts (20/day) | Low (cost ≈ $0.002/check) | Product decision |
 | O10 | No error tracking or alerting | Medium (operations) | Phase 03 |
-| O11 | Ari Agent migration `20261204000000_ari_agent.sql` not applied; `/agent` answers "not available" until it is | — (availability) | Owner applies it, then runs its verification queries |
+| O11 | Ari Agent migration `20261204000000_ari_agent.sql` not applied: this **is** the production 503 (PGRST205, confirmed 2026-12-05). Phase 02.2 adds `20261205000000_scoring_v2_and_agent_turns.sql` (also not applied; the agent needs its `turn_started_at` column) | High (availability) | Owner applies both in order, runs their verify queries, then `pnpm agent:doctor` |
 | O12 | No retention period for Ari conversations; the privacy page does not mention them yet | Low–medium (privacy) | Owner decides a period; update the privacy page (Anthropic is already listed as a provider) |
-| O13 | Ari Agent was not exercised against the live Claude API in Phase 02 (tests stub the API) | Low | One short live check before launch |
+| O13 | Ari Agent was not exercised against the live Claude API in Phase 02 | — | **Done in Phase 02.2** against a local database (8 real turns). Re-check on production after the migrations |
+| O14 | The agent's daily message cap is counted before the conversation ownership check, so a rejected request (404) still uses one message from the daily cap (free default 15/day) | Low (UX) | Owner decides: count only accepted turns |
+| O15 | Scoring fixture labels were written by the developer, not independent raters | Low (accuracy claims) | Relabel independently before quoting accuracy publicly |
 
 ## 4. Credentials to revoke (owner action)
 

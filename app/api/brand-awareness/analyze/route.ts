@@ -36,7 +36,15 @@ export async function POST(req: Request) {
 		const limit = await rateLimitAll([
 			[`brand:${user.id}`, 5, 60_000],
 			[`brand-day:${user.id}`, aiLimits().brandChecksPerDay, DAY_MS],
-		]);
+		], { failClosed: true });
+		if (limit.storeUnavailable) {
+			// Fail closed: the shared limit store is down, so costly AI work is refused.
+			log.warn('rate limit store unavailable', { cause: 'rate_limit_store_unavailable' });
+			return NextResponse.json(
+				{ error: 'This is busy right now. Please try again in a moment.' },
+				{ status: 503, headers: { 'Retry-After': String(limit.retryAfterSec) } },
+			);
+		}
 		if (!limit.ok) {
 			return NextResponse.json(
 				{ error: 'You have reached the brand check limit for now. Please try again later.' },

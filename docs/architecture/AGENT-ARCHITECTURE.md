@@ -1,7 +1,7 @@
 # Ari Agent architecture
 
 Status labels:
-- **IMPLEMENTED (beta):** in the code since Phase 02. Needs migration `20261204000000_ari_agent.sql`, which is **not applied** yet.
+- **IMPLEMENTED (beta):** in the code since Phase 02, extended in Phase 02.2. Needs migrations `20261204000000_ari_agent.sql` and `20261205000000_scoring_v2_and_agent_turns.sql`, which are **not applied** yet (the production 503: PGRST205, confirmed 2026-12-05). The global panel, page context and form actions are described in [AGENTIC-UI.md](AGENTIC-UI.md).
 - **PROPOSED:** designed here, not built.
 
 Product view: [ARI-AGENT.md](../product/ARI-AGENT.md). Code: `lib/agent/`, `app/agent/`, `app/api/agent/`.
@@ -12,7 +12,7 @@ Product view: [ARI-AGENT.md](../product/ARI-AGENT.md). Code: `lib/agent/`, `app/
 - **The model never holds authority.** Authorization, ownership, input validation, rate limits and plan limits are enforced in code for every tool call, whatever the model asks for.
 - **Facts come from tools.** The model explains stored findings. It never measures, and it has no tool for anything not built (AI visibility, competitors, monitoring).
 - **Untrusted data stays data.** Tool results include text that came from websites. They are fenced (`<untrusted_tool_result>`) and the system prompt carries `UNTRUSTED_RULE`.
-- **Actions need the user.** Nothing that writes, costs money or reaches outside runs on the model's say-so. The only action-like tool, `propose_scan`, returns a button.
+- **Actions need the user.** Nothing that writes, costs money or reaches outside runs on the model's say-so. Action-like tools (`propose_scan`, `propose_scan_url_fill`, `propose_rewrite_fill`, `propose_brand_fill`) only return cards; the user applies or runs them.
 - **Provider-independent.** The orchestrator, tools, services and UI do not import a model SDK. One adapter per provider.
 
 ## 2. Layers (IMPLEMENTED)
@@ -24,8 +24,10 @@ Product view: [ARI-AGENT.md](../product/ARI-AGENT.md). Code: `lib/agent/`, `app/
  Route handler (app/api/agent/chat/route.ts) ── session check only
    ▼
  Chat service (lib/agent/chat.ts)
-   validate body · per-minute + per-day caps by plan · conversation ownership
-   · context block (workspace + focus scan) · history · stream · save turn
+   validate body · per-minute + per-day caps by plan (fail closed) · ownership
+   · turn lock (turn_started_at; 409 busy) · page context: parse → verify
+   · context block (workspace + verified page context + fenced form values)
+   · history · stream · save turn (complete turns only)
    ▼
  Orchestrator (lib/agent/orchestrator.ts)
    model call → tool calls (parallel) → results (fenced) → model call …
@@ -58,7 +60,7 @@ Product view: [ARI-AGENT.md](../product/ARI-AGENT.md). Code: `lib/agent/`, `app/
 
 ## 3. Tools (IMPLEMENTED)
 
-All are read-only and return only the signed-in user's data.
+All are read-only (proposals return cards; nothing is written or run) and return only the signed-in user's data. Scan reads go through the canonical report model (`lib/report/canonical.ts`), so the agent sees the same breakdown, issues and checks as the report page. For legacy (v1) scans the tools return `breakdown: null` and a `breakdownNote`, never an invented breakdown.
 
 | Tool | Reads | Card |
 |---|---|---|
@@ -69,6 +71,14 @@ All are read-only and return only the signed-in user's data.
 | `get_scan_history` | scans newest first, by domain | history |
 | `get_recommendations` | the saved action plan | action plan |
 | `propose_scan` | plan check (`scanDenial`); **does not scan** | proposal with a "Run this scan" button |
+| `get_issue` | one issue of a scan: evidence, confidence, explanation, fix, impact, effort | — |
+| `get_plan_options` | plans and what they include (static, from `lib/entitlements.ts`) | — |
+| `open_report` | link to one of the user's scans | link |
+| `propose_scan_url_fill` | validated URL | form proposal (`scan_url`) |
+| `propose_rewrite_fill` | the user's scan (ownership checked); headline/subheadline/CTA; `mode` `fill` or `fill_and_test` | form proposal (`website_rewrite`) |
+| `propose_brand_fill` | website, business name, platform handles and bios | form proposal (`brand_check`) |
+
+Form proposals are validated by `lib/agent/actions.ts` (closed registry, allowlisted fields, length caps, control characters stripped, URLs checked) on the server, and again by the card in the browser. `requiresConfirmation` is always true.
 
 The scan button calls `POST /api/analyze` from the browser, so sign-in, plan limits, daily caps, the two-model cap and `record_scan` all apply as usual.
 
@@ -102,8 +112,8 @@ The Claude adapter (`anthropic.ts`) is set up as follows:
 
 | Table | Columns (main) | Access |
 |---|---|---|
-| `agent_conversations` | `id`, `user_id`, `title`, `created_at`, `updated_at` | RLS SELECT own; no client writes |
-| `agent_messages` | `id`, `seq` (order), `conversation_id`, `user_id`, `role`, `content` (provider-native jsonb), `display` (UI parts), `provider`, `model`, `input_tokens`, `output_tokens` | RLS SELECT own; no client writes |
+| `agent_conversations` | `id`, `user_id`, `title`, `created_at`, `updated_at`, `turn_started_at` (20261205; turn lock, stale after 5 minutes) | RLS SELECT own; no client writes |
+| `agent_messages` | `id`, `seq` (order), `conversation_id`, `user_id`, `role`, `content` (provider-native jsonb), `display` (UI parts), `provider`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (20261205) | RLS SELECT own; no client writes |
 
 - **Writes:** only the server writes, with the service role and filtered by the session's user id.
 - **Cascades:** deleting a conversation deletes its messages; deleting a user deletes both.
@@ -111,7 +121,7 @@ The Claude adapter (`anthropic.ts`) is set up as follows:
 
 ## 6. Streaming protocol (IMPLEMENTED)
 
-`POST /api/agent/chat` with body `{ message, conversationId?, scanId? }`. Errors before the stream starts are JSON with `{ error }`, using these statuses:
+`POST /api/agent/chat` with body `{ message, conversationId?, scanId?, context? }` (`context` = page context, see AGENTIC-UI.md). Errors before the stream starts are JSON with `{ error }`, using these statuses:
 
 | Status | Meaning |
 |---|---|
@@ -119,9 +129,9 @@ The Claude adapter (`anthropic.ts`) is set up as follows:
 | 401 | not signed in |
 | 403 | free cap set to 0 |
 | 404 | conversation not the user's |
-| 409 | conversation full |
+| 409 | conversation full, or `busy: true` (a turn is already running) |
 | 429 | rate or daily limit |
-| 503 | not configured, or tables missing |
+| 503 | not configured, tables missing, or the rate-limit store unavailable. Logs carry a `cause` (`db_missing_table:PGRST205`, `config_missing:…`, `provider_<status>`, `rate_limit_store_unavailable`); outside production the body adds a `hint` |
 
 Otherwise the response is `application/x-ndjson`, one event per line:
 - `conversation`
@@ -163,6 +173,7 @@ The services in `lib/agent/services/` and the tool definitions are the boundary 
 
 ## 8. Open items
 
-- **Live verification:** no live Claude call was made in Phase 02. Tests use a stubbed API (request shape, stream parsing, error mapping).
+- **Live verification:** done in Phase 02.2 against a local Supabase with every migration applied and the real Claude API: create, stream, cancel, reload, rename, delete, persistence, turn lock, cross-user isolation. Re-check on production after the migrations (`pnpm agent:doctor`, read-only).
+- **Daily cap counted before ownership:** a rejected request still uses one message (SECURITY O14).
 - **Long conversations:** compaction is not used, and the cap is 200 rows per conversation. Server-side compaction (beta) is a candidate if real conversations hit the cap.
-- **Cost:** with Opus 5.5 a turn costs about $0.03–0.08 with caching. Review real usage (the `turn` log line and the token columns) after launch.
+- **Cost:** with Opus 5.5 a turn cost $0.02–0.08 in the live check (8 turns, ≈ $0.40 total); a new conversation pays a ≈ 5–6k-token cache write (≈ $0.03). The estimate is in the `turn` log (`estCostUsd`). Review real usage (the `turn` log line and the token columns) after launch.

@@ -35,11 +35,15 @@ pnpm test
 pnpm build
 ```
 
+Ari Agent set-up check (read-only; needs the env): `pnpm agent:doctor`.
+
 ## Layout
 
 ```
 app/                 pages and API routes (app/api/**/route.ts), UI in app/components/
-lib/analysis/        page fetch, extraction, prompts, scoring, technical checks, two-model merge
+lib/analysis/        page fetch, evidence, extraction, prompts, quote checks, technical checks, two-model merge
+lib/scoring/         rubric scoring v2 (criteria, points, versions)
+lib/report/          canonical report model and the PDF
 lib/ai/limits.ts     AI timeouts, output caps and daily limits (env-configurable)
 lib/score.ts         score maths and score colours (one source of truth)
 lib/entitlements*.ts plans and limits (pure + server)
@@ -51,7 +55,7 @@ lib/email/           score digest (no email provider connected yet)
 supabase/baseline/   snapshot of the live production schema (structure only)
 supabase/migrations/ schema changes (run by hand in the Supabase SQL Editor)
 tests/               Vitest: tests/unit, tests/api
-scripts/eval/        score-stability eval (calls real AI APIs)
+scripts/eval/        scoring eval: labelled fixtures or golden sites (calls real AI APIs)
 docs/                product, architecture, roadmap, phases, security, audit
 ```
 
@@ -60,7 +64,9 @@ docs/                product, architecture, roadmap, phases, security, audit
 - [AGENTS.md](AGENTS.md): rules for AI coding agents and the definition of done
 - [Current architecture](docs/architecture/CURRENT-ARCHITECTURE.md) (implemented)
 - [Target architecture](docs/architecture/TARGET-ARCHITECTURE.md) (proposed)
-- [Ari Agent](docs/product/ARI-AGENT.md) and [its architecture](docs/architecture/AGENT-ARCHITECTURE.md)
+- [Ari Agent](docs/product/ARI-AGENT.md), [its architecture](docs/architecture/AGENT-ARCHITECTURE.md) and [the assistant UI](docs/architecture/AGENTIC-UI.md)
+- [Scoring engine](docs/architecture/SCORING-ENGINE.md) (rubric scoring v2)
+- [Manual QA, 2026-12-05](docs/qa/MANUAL-QA-2026-12-05.md)
 - [Security](docs/security/SECURITY.md)
 - [Roadmap](docs/roadmap/ROADMAP.md) and [phase reports](docs/phases/)
 - [Baseline audit, 2026-12-03](docs/audit/ARICLEAR-FULL-AUDIT.md)

@@ -8,6 +8,7 @@ The product has three pillars (Human Understanding, AI Understanding, AI Visibil
 |---|---|---|
 | 01 | Foundation, stabilization and cleanup | **done** (merged to `main`) |
 | 02 | Ari Agent foundation | **in review** (uncommitted on `main`) |
+| 02.2 | QA remediation and contextual agentic experience | **in review** (uncommitted on `main`) |
 | 03 | Production hardening and decisions | proposed |
 | 04 | AI Visibility engine (MVP) | proposed |
 | 05 | Local business signals | proposed |
@@ -35,25 +36,35 @@ Report: [PHASE-01.md](../phases/PHASE-01.md).
 
 Report: [PHASE-02.md](../phases/PHASE-02.md).
 
+## Phase 02.2: QA remediation and contextual agentic experience (in review)
+Added by the owner after the 2026-12-05 manual QA ([MANUAL-QA-2026-12-05.md](../qa/MANUAL-QA-2026-12-05.md)). Several items planned for Phase 03 were pulled forward and are now **done in the working tree**:
+- **`/agent` 503:** diagnosed (migration not applied on production, PGRST205); diagnostic causes in logs; `pnpm agent:doctor`.
+- **Scoring v2:** rubric points computed in code; evidence verification; no prompt anchoring; versioned; labelled fixture eval. See [SCORING-ENGINE.md](../architecture/SCORING-ENGINE.md). This replaces the Phase 03 "scoring accuracy" item.
+- **Terminology and copy:** Human Understanding and AI Understanding everywhere; the "cite you" and "70% of AI answers" claims were removed. This replaces part of the Phase 03 "copy" item.
+- **PDF:** rebuilt on one canonical report model with dynamic pagination.
+- **Global Ari assistant:** a panel on every signed-in page, page context verified on the server, contextual suggestions and "Ask Ari about this issue". See [AGENTIC-UI.md](../architecture/AGENTIC-UI.md).
+- **Agent-assisted forms:** proposals only, with preview, apply and undo; never submitted by the agent.
+- **Rate limits fail closed** for every AI endpoint. This replaces that part of the Phase 03 "operations" item.
+- **Migration** `20261205000000_scoring_v2_and_agent_turns.sql` (additive; **not applied**).
+
+Report: [PHASE-02.2.md](../phases/PHASE-02.2.md).
+
 ## Phase 03: Production hardening and decisions (proposed)
 - **Owner actions:**
-  - apply the Ari Agent migration;
+  - apply the Ari Agent migration and the scoring v2 migration;
   - revoke the unused credentials;
   - move Vercel to Pro;
   - choose an email provider.
 - **Email:** connect the provider. Digests and alerts depend on it.
-- **Scoring accuracy** (the deferred eval fix):
-  - remove the "20–55" anchor from the prompt;
-  - score from a checklist in code;
-  - temperature 0 and a seed;
-  - a labelled accuracy eval, not only stability.
-- **Copy:** make the marketing copy match the product: "cite you", "PDF included" and the time claims.
+- **Scoring follow-ups:** independent relabelling of the fixtures; more fixtures (e-commerce, long pages); performance checks (Core Web Vitals) if wanted.
+- **Copy:** check the remaining marketing claims ("PDF included", the time claims).
 - **Security headers and consent:** CSP and HSTS, plus GA Consent Mode v2 with a banner.
-- **Operations:** error tracking and alerting, and rate limits that fail closed for AI endpoints (scans, brand, Ari Agent).
+- **Operations:** error tracking and alerting.
 - **Ari Agent follow-ups:**
   - review real usage and cost (token columns, `turn` log);
   - an eval of answers (grounding: no invented facts);
-  - per-issue "Help me fix this" links.
+  - decide whether rejected requests count against the daily message cap (SECURITY O14);
+  - reduce the per-conversation cache write (~$0.03).
 - **Decisions:** D1–D8 in [TARGET-ARCHITECTURE.md](../architecture/TARGET-ARCHITECTURE.md).
 
 ## Phase 04: AI Visibility engine MVP (proposed)

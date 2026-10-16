@@ -9,6 +9,9 @@ import type { CanonicalReport } from '@/lib/report/canonical';
 import type { CriterionScore } from '@/lib/scoring/types';
 import { scoreBar } from '@/lib/score';
 
+// Same rounding as the PDF: at most one decimal.
+const pts = (n: number) => String(Math.round(n * 10) / 10);
+
 function Criterion({ c }: { c: CriterionScore }) {
 	const pct = c.available ? Math.round((c.earned / c.available) * 100) : 0;
 	return (
@@ -16,7 +19,7 @@ function Criterion({ c }: { c: CriterionScore }) {
 			<div className='flex items-baseline justify-between gap-3'>
 				<p className='text-sm font-semibold text-choco-900'>{c.label}</p>
 				<p className='shrink-0 text-xs font-semibold text-choco-700'>
-					{c.earned} / {c.available}
+					{pts(c.earned)} / {pts(c.available)}
 				</p>
 			</div>
 			<div className='mt-1.5 h-1.5 w-full rounded-full bg-choco-100'>

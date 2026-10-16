@@ -51,7 +51,15 @@ export async function POST(req: Request) {
 			[`analyze:${user.id}`, 10, 60_000],
 			// Daily cost cap for every plan (AI_SCANS_PER_DAY, default 50).
 			[`analyze-day:${user.id}`, limits.scansPerDay, DAY_MS],
-		]);
+		], { failClosed: true });
+		if (limit.storeUnavailable) {
+			// Fail closed: the shared limit store is down, so costly AI work is refused.
+			log.warn('rate limit store unavailable', { cause: 'rate_limit_store_unavailable' });
+			return NextResponse.json(
+				{ error: 'This is busy right now. Please try again in a moment.' },
+				{ status: 503, headers: { 'Retry-After': String(limit.retryAfterSec) } },
+			);
+		}
 		if (!limit.ok) {
 			return NextResponse.json(
 				{
@@ -88,7 +96,9 @@ export async function POST(req: Request) {
 		// scan still runs, with GPT alone, instead of being refused.
 		let twoModel = hasTwoModelScan(ent);
 		if (twoModel) {
-			const cap = await rateLimit(`two-model-day:${user.id}`, limits.twoModelScansPerDay, DAY_MS);
+			const cap = await rateLimit(`two-model-day:${user.id}`, limits.twoModelScansPerDay, DAY_MS, {
+				failClosed: true,
+			});
 			if (!cap.ok) {
 				twoModel = false;
 				log.info('two-model daily cap reached, using GPT alone');

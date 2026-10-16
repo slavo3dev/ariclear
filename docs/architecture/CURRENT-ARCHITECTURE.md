@@ -1,13 +1,13 @@
 # Current architecture (IMPLEMENTED)
 
-This document describes **only what exists in the code** on branch `phase-01-foundation` (Phase 01, December 2026). Planned work is in [TARGET-ARCHITECTURE.md](TARGET-ARCHITECTURE.md) and is labelled **PROPOSED** there. Keep this file in sync with the code (see `AGENTS.md`).
+This document describes **only what exists in the code** on `main` including the uncommitted Phase 02 and Phase 02.2 work (2026-12-05). Planned work is in [TARGET-ARCHITECTURE.md](TARGET-ARCHITECTURE.md) and is labelled **PROPOSED** there. Keep this file in sync with the code (see `AGENTS.md`).
 
 ## 1. Overview
 
 AriClear is one Next.js 16 application on Vercel, backed by one Supabase project.
 
 - **Sign-up and access:** users sign up with email and password.
-- **Scans:** a user scans a homepage. The server fetches the page safely, extracts the visible content, asks `gpt-4o-mini` for a structured report, runs deterministic technical checks, and saves the result atomically.
+- **Scans:** a user scans a homepage. The server fetches the page safely, parses verifiable evidence (headings, meta, JSON-LD, robots.txt, sitemap, llms.txt), asks `gpt-4o-mini` to rate a rubric with quotes, verifies the quotes, computes the scores in code (scoring v2), runs technical checks on the same evidence, and saves the result atomically.
 - **Paid plans:** one-time Stripe payments covering 6 months. They unlock re-scans, technical checks, the rewrite tester, PDF reports and the score trend.
 - **Weekly re-scans:** a daily cron re-scans each paid site once a week.
 
@@ -32,21 +32,24 @@ Next.js 16.0.7 (App Router; `proxy.ts` = middleware), React 19.2, TypeScript 5, 
 | Path | Contents |
 |---|---|
 | `app/` | Pages, `app/api/**/route.ts` handlers, `app/components/**` UI |
-| `lib/analysis/` | `runScan` (pipeline), `extractPage`, `reportPrompt` (prompt + schema), `claudeScan` and `combineReports` (two-model), `technicalChecks`, `scanRow` (sanitize → DB row), `fetchFailure`, `untrusted` (prompt fencing) |
+| `lib/analysis/` | `runScan` (pipeline), `extractPage`, `siteEvidence` (parsed facts + robots/sitemap/llms side fetches), `evidenceCheck` (quote verification), `taxonomy` (issue enums), `reportPrompt` (prompt + strict schema), `claudeScan` and `combineReports` (two-model), `technicalChecks`, `scanRow` (verify → score → DB row), `fetchFailure`, `untrusted` (prompt fencing) |
+| `lib/scoring/` | Rubric scoring v2: `rubric.ts` (criteria, maths), `types.ts` (versions, breakdown). See [SCORING-ENGINE.md](SCORING-ENGINE.md) |
 | `lib/ai/limits.ts` | AI timeouts, output caps and daily limits (env-configurable) |
 | `lib/score.ts` | `clampScore`, `overallScore`, score bands and colours (single source of truth) |
 | `lib/entitlements.ts` / `.server.ts` | Plans, limits, gates (pure) / loading and `record_scan` (server) |
 | `lib/security/` | `safeFetch` (SSRF guard), `rateLimit` (Upstash → Supabase → memory) |
 | `lib/billing/stripe.ts` | Stripe client, price ids |
 | `lib/brand/` | Brand alignment beta (Claude Haiku) |
-| `lib/agent/` | Ari Agent: read-only services, tools, executor, Claude adapter, orchestrator, conversations (see [AGENT-ARCHITECTURE.md](AGENT-ARCHITECTURE.md)) |
+| `lib/agent/` | Ari Agent: services, tools, executor, Claude adapter, orchestrator, conversations, page context (`pageContext`, `services/context`), form action registry (`actions`), cost estimate (`cost`) (see [AGENT-ARCHITECTURE.md](AGENT-ARCHITECTURE.md)) |
+| `app/components/agent/` | Global Ari assistant: provider, panel, chat hook, form proposal card (see [AGENTIC-UI.md](AGENTIC-UI.md)) |
 | `lib/email/` | Score digest and unsubscribe (no provider connected) |
-| `lib/report/` | Report model and the PDF (built in the browser) |
+| `lib/report/` | `canonical.ts` (one report model for the scan page, PDF, agent and history), `pdf.ts` + `pdfLayout.ts` (PDF built in the browser, measured pagination), `liveTechnical.ts` |
 | `lib/analytics.ts` | GA4 events (browser) |
 | `supabase/baseline/` | Read-only snapshot of the live `public` schema |
 | `supabase/migrations/` | Schema changes, applied by hand |
 | `tests/` | Vitest: `unit/`, `api/` (route handlers with mocked services) |
-| `scripts/eval/` | Score-stability eval (real AI calls) |
+| `scripts/eval/` | Scoring eval: labelled fixtures or golden sites; repeatability, accuracy, discrimination (real AI calls) |
+| `scripts/agent-doctor.ts` | `pnpm agent:doctor`: read-only check of agent env, tables, columns and model |
 
 ## 4. Pages
 
@@ -54,7 +57,7 @@ Next.js 16.0.7 (App Router; `proxy.ts` = middleware), React 19.2, TypeScript 5, 
 |---|---|---|
 | `/` | public (signed-in users go to `/dashboard`) | Marketing page and demo scan. Hero buttons link to `/scan` and `/pricing` |
 | `/scan` | public page; scanning needs an account | Scan form; after a scan the user goes to `/scan/[id]` |
-| `/scan/[id]` | owner | Report: "Ask Ari" buttons, scores, checklist, human and AI read, suggested copy, rewrite tester\*, technical checks\*, action plan, AI prompt, PDF\* |
+| `/scan/[id]` | owner | Report: "Ask Ari" buttons, Human Understanding / AI Understanding / overall / technical scores, "AI Visibility: not measured", issues with category, severity and evidence (each with "Ask Ari about this issue"), score breakdown (v2; legacy note for v1), human and AI read, suggested copy, rewrite tester\*, technical checks\* (stored at scan time, or live), action plan, AI prompt, PDF\* |
 | `/dashboard` | signed in | Site cards, score changes, re-scan, brand card, "Ask Ari" button |
 | `/history` | signed in | Scans by domain, trend chart\* |
 | `/brand-awareness` | signed in | Brand alignment beta |
@@ -65,25 +68,27 @@ Next.js 16.0.7 (App Router; `proxy.ts` = middleware), React 19.2, TypeScript 5, 
 | `/privacy`, `/terms`, `/refund` | public | Legal (draft banner until `LEGAL_REVIEWED`) |
 | `not-found` | — | 404 page |
 
+**Global Ari assistant** (signed in, every page except `/agent` and auth/legal pages): floating button, resizable right panel (mobile drawer), same conversations and backend as `/agent`, contextual suggestions from the page, and form proposals on `/scan`, the report's rewrite tester and `/brand-awareness`. Mounted in `app/layout.tsx`.
+
 \* paid feature, enforced by the API.
 
 ## 5. API
 
 | Route | Auth | Limits | Notes |
 |---|---|---|---|
-| `POST /api/analyze` | session | 10/min, `AI_SCANS_PER_DAY`/day per user; two-model capped by `AI_TWO_MODEL_SCANS_PER_DAY` | plan gate, atomic `record_scan`, maxDuration 300 |
-| `POST /api/demo-scan` | public | 3/min and 15/day per IP; `DEMO_DAILY_CAP` site-wide | 30 s model timeout |
+| `POST /api/analyze` | session | 10/min, `AI_SCANS_PER_DAY`/day per user; two-model capped by `AI_TWO_MODEL_SCANS_PER_DAY`; fail closed (503) | plan gate, atomic `record_scan`, maxDuration 300; returns `{scanId, scoringVersion, scores}` |
+| `POST /api/demo-scan` | public | 3/min and 15/day per IP; `DEMO_DAILY_CAP` site-wide; fail closed | 30 s model timeout |
 | `POST /api/auth/signup`, `login`, `reset` | public | per IP and/or email | |
 | `POST /api/auth/update-password` | session | 5/h per user, 10/h per IP | validated; generic errors |
 | `GET /api/auth/confirm` | public | — | redirects to `next` or `/auth-error` |
 | `GET /api/auth/user`, `POST /api/auth/logout` | cookie | — | |
 | `GET /api/scans`, `/api/scans/limit`, `/api/scans/stats` | session | — | RLS |
 | `GET/PATCH/DELETE /api/scans/[id]` | owner | — | PATCH = checklist |
-| `GET /api/scans/[id]/report` | owner + `pdf` | — | |
+| `GET /api/scans/[id]/report` | owner + `pdf` | — | returns `{report}` (canonical model) with live technical checks attached when they finish in ~8 s |
 | `GET /api/scans/[id]/technical` | owner + `technicalChecks` | 10/min | |
-| `POST /api/scans/[id]/rewrite-test` | owner + `rewriteTest` | 6/min, 60/day | |
-| `POST /api/brand-awareness/analyze` | session | 5/min, `AI_BRAND_CHECKS_PER_DAY`/day | |
-| `POST /api/agent/chat` | session | 10/min; per day `AI_AGENT_MESSAGES_PER_DAY_FREE` (15) or `_PAID` (100); 40 tool calls/min | streams NDJSON; conversation must be the user's; maxDuration 300 |
+| `POST /api/scans/[id]/rewrite-test` | owner + `rewriteTest` | 6/min, 60/day; fail closed | |
+| `POST /api/brand-awareness/analyze` | session | 5/min, `AI_BRAND_CHECKS_PER_DAY`/day; fail closed | |
+| `POST /api/agent/chat` | session | 10/min; per day `AI_AGENT_MESSAGES_PER_DAY_FREE` (15) or `_PAID` (100); 40 tool calls/min | streams NDJSON; conversation must be the user's; optional `context` (page context, verified on the server); 409 `busy` while a turn runs; limits fail closed; outside production a 503 caused by a missing table adds a `hint` naming the migrations; maxDuration 300 |
 | `GET /api/agent/conversations` | session | 60/min | own conversations |
 | `GET/PATCH/DELETE /api/agent/conversations/[id]` | owner | 60/min | open, rename, delete (the page asks to confirm) |
 | `POST /api/billing/checkout` | session | 5/min | |
@@ -93,33 +98,31 @@ Next.js 16.0.7 (App Router; `proxy.ts` = middleware), React 19.2, TypeScript 5, 
 | `POST /api/plan-request` | public | 5 per 10 min per IP | Legion and plan leads |
 | `GET /api/subscription` | session | — | |
 
-## 6. Scan pipeline (`lib/analysis/runScan.ts`)
+## 6. Scan pipeline (`lib/analysis/runScan.ts`, scoring v2)
 
-1. **Fetch the page:** `safeFetch(url)`, with a 10 s timeout, a 2 MB cap and 3 redirects (each hop re-checked). No JavaScript is rendered.
-2. **Extract** (`extractPage`):
-   - title, meta and OG description, first H1, up to 6 H2s, 12 nav labels, and 5000 characters of visible main text;
-   - bot-check and empty pages are refused and not counted against the plan.
-3. **Model report:** `gpt-4o-mini`, temperature 0.15, JSON output.
-   - The output cap is `AI_SCAN_MAX_OUTPUT_TOKENS`; the timeout is `AI_OPENAI_TIMEOUT_MS`.
-   - Page content is fenced as untrusted data.
-   - **Legion:** GPT and Claude Opus review in parallel, the scores are averaged in code, and Claude Opus merges the text. If one model fails, the other's report is used.
-4. **Sanitize** (`scanRow`): scores are clamped, list lengths and string sizes are capped, and `overall = overallScore(clarity, ai)`.
-5. **Technical checks** (`technicalChecks`): 15 deterministic checks, run in parallel with step 3. These include robots rules for AI answer bots, llms.txt, JSON-LD, title, meta, H1 and Open Graph. The result is saved as `technical_score` and is **not** part of the overall score.
-6. **Save:** `record_scan()` atomically checks the plan limits, reserves the site slot, increments the scan count and inserts the row.
+Details: [SCORING-ENGINE.md](SCORING-ENGINE.md).
 
-The "AI-SEO" score is the model's assessment of the page text. **No AI search engine is queried.**
+1. **Fetch once:** `safeFetch(url)`, with a 10 s timeout, a 2 MB cap and 3 redirects (each hop re-checked). No JavaScript is rendered.
+2. **Evidence** (`gatherSiteEvidence`): title, meta, robots meta, canonical, lang, viewport, H1/H2, Open Graph, JSON-LD (types, business type, address/phone/hours, parse errors), raw text size, image alt, links. Side fetches: robots.txt, sitemap, llms.txt. A failed side fetch is `unknown`, never "missing".
+3. **Extract** (`extractPage`): visible text, up to 12,000 characters reviewed (`REVIEW_CHARS`). Bot-check and empty pages are refused and not counted against the plan.
+4. **Model assessment:** `gpt-4o-mini` with a strict JSON schema. It rates 8 rubric criteria from 0 to 4 with exact quotes, and lists issues in semantic categories only. The verified facts and the fenced page text are given; there is no score anchoring. **Legion:** Claude Opus reviews in parallel; per-criterion ratings are averaged in code and Claude merges only the text.
+5. **Verify and score** (`buildAnalysis`): quotes checked against the page (a rating of 3+ with no verified quote is capped at 2); unverified evidence removed; absence claims dropped on truncated pages; "missing" keywords that are on the page removed. Four AI criteria are measured from the evidence. Pillar scores are rubric point sums; `overall = overallScore(human, ai)`.
+6. **Technical checks** (`technicalReportFromEvidence`): 17 checks from the same evidence (status pass/warn/fail/unknown; unknown is excluded from the score). Saved as `technical_score` and in `analysis.technical`; **not** part of the overall score. Technical, accessibility, crawler and structured-data issues come only from these checks.
+7. **Save:** `record_scan()` atomically checks the plan limits, reserves the site slot, increments the scan count and inserts the row, including `scoring_version` and `analysis` once migration `20261205000000` is applied.
+
+The AI Understanding score measures whether the page can be read and classified. **No AI search engine is queried**; AI Visibility is not measured.
 
 ## 6a. Ari Agent (`lib/agent/`, beta)
 
 Full design: [AGENT-ARCHITECTURE.md](AGENT-ARCHITECTURE.md). In short:
 1. `POST /api/agent/chat` checks the session, validates the message, applies the per-minute and per-day caps (by plan) and checks that the conversation belongs to the user.
-2. The user message is saved with a context block (plan, websites, latest scans; the report the user came from, if any).
+2. A turn lock (`turn_started_at`) stops a second concurrent turn (409). The page context sent by the browser is parsed against a closed schema and verified against the user's own data; the user message is saved with a context block (plan, websites, latest scans, the verified page context and fenced form values).
 3. The orchestrator calls Claude (`ANTHROPIC_AGENT_MODEL`, default `claude-opus-5-5`, effort medium, server-side refusal fallback, prompt caching) and streams the text.
-4. Tool calls go through the executor: the tool must exist, the input is validated against its schema, a rate limit applies, and the tool reads with the user's own Supabase client plus a `user_id` filter. Seven read-only tools: business overview, latest scan, human understanding, AI understanding, scan history, recommendations, `propose_scan`.
+4. Tool calls go through the executor: the tool must exist, the input is validated against its schema, a rate limit applies, and the tool reads with the user's own Supabase client plus a `user_id` filter. Tools: business overview, latest scan, human understanding, AI understanding, scan history, recommendations, `get_issue`, `get_plan_options`, `open_report`, and the proposals `propose_scan`, `propose_scan_url_fill`, `propose_rewrite_fill`, `propose_brand_fill`.
 5. Tool results are capped at 12,000 characters and fenced as untrusted data; up to `AI_AGENT_MAX_STEPS` (6) model calls per message, the last one without tools.
 6. The turn (provider-native blocks for replay + provider-independent display parts) is appended to `agent_messages`.
 
-The agent never starts a scan: `propose_scan` returns a card, and the scan runs only when the user presses its button, through `POST /api/analyze`. No AI-visibility or competitor tool exists.
+The agent never starts a scan or writes a form: proposals return cards. A scan runs only when the user presses its button (through `POST /api/analyze`); form values are applied only on a click, with undo, and never submitted by the agent. Cancelled turns save nothing. No AI-visibility or competitor tool exists.
 
 ## 7. Data (Supabase, `public` schema)
 
@@ -129,14 +132,14 @@ The source of truth is `supabase/baseline/20261203_live_public_schema.sql`, a li
 |---|---|---|
 | `user_subscriptions` | tier, websites_limit, plan_expires_at, is_comp, scans_used_total, email_digest | SELECT own |
 | `user_websites` | sites per user | SELECT own |
-| `scans` | one row per scan | SELECT own, DELETE own |
+| `scans` | one row per scan; `scoring_version` and `analysis` (breakdown, stored checks, review coverage) after migration `20261205000000` | SELECT own, DELETE own |
 | `rewrite_tests` | rewrite tester attempts | SELECT own |
 | `purchases` | Stripe purchases and terms | SELECT own |
 | `stripe_events` | webhook idempotency | none |
 | `plan_requests` | leads | none |
 | `rate_limits` | rate-limit fallback | none |
 | `admin_users`, `questions`, `comments`, `video_jobs` | legacy, unused by code | see SECURITY.md |
-| `agent_conversations`, `agent_messages` | Ari Agent history (**pending migration** `20261204000000_ari_agent.sql`, **not applied**; `/agent` returns "not available" until it is) | SELECT own; writes by the server only |
+| `agent_conversations`, `agent_messages` | Ari Agent history (**pending migration** `20261204000000_ari_agent.sql`, **not applied**: this is the production 503; `turn_started_at` and cache token columns come from `20261205000000`) | SELECT own; writes by the server only |
 
 **SECURITY DEFINER functions** (callable by `service_role` only): `record_scan`, `claim_scan`, `apply_purchase`, `revoke_purchase`, `rate_limit_hit`, `due_rescans`.
 
@@ -145,7 +148,7 @@ The source of truth is `supabase/baseline/20261203_live_public_schema.sql`, a li
 - Deleting a site's last scan removes the site.
 
 **Latest applied migration:** `20261203000000_least_privilege.sql` (applied by the owner on 2026-12-03).
-**Pending:** `20261204000000_ari_agent.sql` (Ari Agent tables, additive, **not applied**).
+**Pending (apply in order):** `20261204000000_ari_agent.sql` (Ari Agent tables), then `20261205000000_scoring_v2_and_agent_turns.sql` (`scans.scoring_version`, `scans.analysis`, `record_scan` update, agent turn lock and cache token columns). Both additive and **not applied**.
 
 ## 8. Plans (`lib/entitlements.ts`)
 
@@ -181,4 +184,4 @@ All variables are documented in `.env.example`. Required in production:
 ## 11. Quality gates
 
 - **CI:** `.github/workflows/ci.yml` runs lint, type check, Vitest and the production build, using placeholder environment values with no secrets.
-- **Tests:** 137 tests. Phase 02 added 47 for the agent (schema validation, tool ownership and rate limits, the loop, the Claude adapter request shape, display helpers, the chat and conversation routes). Phase 01 tests cover entitlements and scan limits, scoring, SSRF, rate limits, AI limits, prompt fencing, the analyze route, auth routes and the proxy, Stripe webhook idempotency, and the scan pipeline end to end with the network mocked.
+- **Tests:** 234 tests in 21 files. Phase 02.2 added 97: scoring v2 (evidence, rubric, verification, versions), the canonical report and PDF layout, the report route, page context and verification, the form action registry and proposal tools, fail-closed rate limits, the turn lock and diagnostics. Phase 02 added 47 for the agent (schema validation, tool ownership and rate limits, the loop, the Claude adapter request shape, display helpers, the chat and conversation routes). Phase 01 tests cover entitlements and scan limits, scoring, SSRF, rate limits, AI limits, prompt fencing, the analyze route, auth routes and the proxy, Stripe webhook idempotency, and the scan pipeline end to end with the network mocked.

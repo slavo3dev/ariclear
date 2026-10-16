@@ -117,7 +117,15 @@ export async function POST(req: NextRequest) {
 		[`demo:min:${ip}`, 3, 60_000],
 		[`demo:day:${ip}`, 15, 24 * 60 * 60_000],
 		['demo:global:all', DEMO_DAILY_CAP, 24 * 60 * 60_000],
-	]);
+	], { failClosed: true });
+	if (limit.storeUnavailable) {
+		// Fail closed: the shared limit store is down, so costly AI work is refused.
+		log.warn('rate limit store unavailable', { cause: 'rate_limit_store_unavailable' });
+		return NextResponse.json(
+			{ error: 'This is busy right now. Please try again in a moment.' },
+			{ status: 503, headers: { 'Retry-After': String(limit.retryAfterSec) } },
+		);
+	}
 	if (!limit.ok) {
 		return NextResponse.json(
 			{ error: 'Too many requests', errorCode: 'RATE_LIMIT' },

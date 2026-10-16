@@ -9,6 +9,8 @@ Read this file before changing anything. Humans are welcome to follow it too.
 | What the product is and where it is going | `docs/product/PRODUCT-VISION.md` |
 | How the code works **today** (implemented) | `docs/architecture/CURRENT-ARCHITECTURE.md` |
 | The planned design (**proposed, not built**) | `docs/architecture/TARGET-ARCHITECTURE.md` |
+| How scores are computed (rubric v2) | `docs/architecture/SCORING-ENGINE.md` |
+| The global Ari panel, page context, form actions | `docs/architecture/AGENTIC-UI.md` |
 | The three product pillars | `docs/product/PRODUCT-PILLARS.md` |
 | Ari Agent: product and architecture | `docs/product/ARI-AGENT.md`, `docs/architecture/AGENT-ARCHITECTURE.md` |
 | What phase we are in and what comes next | `docs/roadmap/ROADMAP.md`, `docs/phases/` |
@@ -26,7 +28,8 @@ pnpm typecheck    # tsc --noEmit, must be 0 errors
 pnpm test         # Vitest (tests/**), must pass
 pnpm build        # production build, must pass
 pnpm check        # lint + typecheck + test
-pnpm eval         # score-stability eval (calls real AI APIs, costs money)
+pnpm eval         # scoring eval: --set=fixtures|golden (calls real AI APIs, costs money)
+pnpm agent:doctor # read-only check of agent env, tables and model (needs the owner's go-ahead for production)
 ```
 
 CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and build on every push and PR.
@@ -42,10 +45,15 @@ CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and build on every pu
 7. **Prompts:** anything from a website or a user goes to a model inside `fence()` with `UNTRUSTED_RULE` in the system prompt (`lib/analysis/untrusted.ts`).
 8. **AI cost:** every model call has a timeout and an output cap, and every user-triggered AI endpoint has per-minute and per-day limits (`lib/ai/limits.ts`, `lib/security/rateLimit.ts`).
 9. **Entitlements:** plan checks are enforced on the server (`lib/entitlements.ts` + `lib/entitlements.server.ts`). UI checks are only for display.
-10. **Scores:** score maths and score colours come from `lib/score.ts`. Do not add new thresholds in components.
+10. **Scores:** score maths and score colours come from `lib/score.ts`; rubric points from `lib/scoring/rubric.ts`. Do not add new thresholds in components.
+    - Scores are computed in code from the rubric. Never ask a model for a 0–100 score, and never anchor a prompt with an expected range ("most sites score…").
+    - Every finding needs evidence: a quote verified on the page (`lib/analysis/evidenceCheck.ts`) or a measured check. Never report something missing that was not inspected; "could not check" is `unknown`, not missing.
+    - Issue categories come from `lib/analysis/taxonomy.ts`. Technical, accessibility, crawler and structured-data issues come only from checks.
+    - Changing the rubric means a new `SCORING_VERSION`. Scores of different versions are never compared (`scoresComparable`).
+    - The report page, PDF, agent and history read scans through `canonicalFromScanRow` (`lib/report/canonical.ts`). Do not parse scan rows elsewhere.
 11. **Dependencies:** no new dependency without a stated reason in the PR/report.
 12. **Labels in docs:** mark anything not built as **PROPOSED** (or PLANNED), and beta features as EXPERIMENTAL/beta. Never describe planned features as existing.
-13. **Pillars:** Human Understanding and AI Understanding are core. Never remove or replace them with AI Visibility work, and never show a visibility number that was not measured.
+13. **Pillars:** Human Understanding and AI Understanding are core. Never remove or replace them with AI Visibility work, and never show a visibility number that was not measured. Use these names (not "clarity score", "AI-SEO" or "AI readability"), and never claim a scan measures what ChatGPT, Gemini or Perplexity say or cite.
 14. **Ari Agent tools** (`lib/agent/tools.ts`):
     - every tool calls an application service in `lib/agent/services/` (no duplicated analysis logic);
     - every tool takes a closed input schema and reads through `UserScope`;
@@ -54,6 +62,9 @@ CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and build on every pu
     - Any tool that writes, spends money, reaches outside, deletes or commits to something recurring must require explicit user approval in the UI (like `propose_scan`) and the same server-side checks as the existing route.
     - Keep the agent system prompt fixed: per-turn data goes in the user message (`contextBlock`).
     - The message history is append-only. Never edit or trim saved assistant content.
+    - Page context from the browser is untrusted: parse it (`parsePageContext`) and verify it against the user's data (`verifyPageContext`) before use; form values are allowlisted and fenced.
+    - Form help is proposal-only (`lib/agent/actions.ts`): new forms are added to the registry with allowlisted fields and caps. The agent never submits a form or touches arbitrary DOM.
+15. **Rate limits for AI work fail closed:** call `rateLimit`/`rateLimitAll` with `{ failClosed: true }` and return 503 on `storeUnavailable`.
 
 ## 4. Definition of done (every task, every phase)
 

@@ -13,19 +13,19 @@ Status labels:
 
 **Today:**
 - **Scores and readings:**
-  - the human clarity score (0–100);
+  - the Human Understanding score (0–100): six rubric criteria (business clarity, value proposition, audience, trust, calls to action, consistency), each rated with quotes from the page and scored in code (scoring v2, [SCORING-ENGINE.md](../architecture/SCORING-ENGINE.md));
   - first impression ("what it seems like");
   - value proposition as understood;
   - likely audience;
   - points of confusion.
-- **Fixes:** top issues with fixes and a checklist; suggested headline, subheadline and call to action; the rewrite tester\*.
+- **Fixes:** issues with category, severity, evidence (confirmed or inferred), impact and effort, and a checklist; suggested headline, subheadline and call to action; the rewrite tester\*.
 - **Where it appears:** the scan report and history.
 - **Where it comes from:** a full scan (`/api/analyze`). The page is fetched safely, extracted, and assessed by GPT (Legion: GPT and Claude Opus, merged).
 
 **Next (PLANNED):**
 - trust signals (reviews, guarantees, credentials) as a named finding;
-- per-section clarity;
-- scoring accuracy work (an eval with labelled sites; see the roadmap).
+- per-section understanding;
+- independent relabelling of the scoring fixtures, and more of them.
 
 \* paid feature.
 
@@ -35,8 +35,8 @@ Status labels:
 
 **Today:**
 - **Scores:**
-  - the AI-SEO score (0–100), a model's assessment of how readable and classifiable the page text is;
-  - the technical score (15 deterministic checks: AI crawler rules in robots.txt, llms.txt, JSON-LD, title, meta, H1, Open Graph).
+  - the AI Understanding Score (0–100): two criteria assessed with evidence (business identification, information completeness) and four measured from the HTML, robots.txt, sitemap and llms.txt (content accessibility, semantic structure, structured data, technical discoverability);
+  - the technical readiness score (17 deterministic checks, including AI crawler rules, llms.txt, JSON-LD, noindex, image alt text, title, meta, headings, Open Graph). A check that could not run is shown as "Could not check", never as a failure.
 - **Readings:** how an AI summarises the site, how an indexer reads it, missing keywords, structured-data suggestions.
 - **Live technical checks**\* on the report.
 

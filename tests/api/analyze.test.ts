@@ -61,6 +61,20 @@ describe('POST /api/analyze', () => {
 		expect(runScan).not.toHaveBeenCalled();
 	});
 
+	it('503 and no model call when the rate-limit store is unavailable (fail closed)', async () => {
+		vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+		vi.stubEnv('SUPABASE_ARI_CLEAR_SERVICE_ROLE_KEY', '');
+		vi.stubEnv('NODE_ENV', 'production');
+		try {
+			const res = await call();
+			expect(res.status).toBe(503);
+			expect((await res.json()).error).not.toMatch(/store|redis|supabase/i);
+			expect(runScan).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it('returns the report and scan id on success', async () => {
 		const res = await call();
 		expect(res.status).toBe(200);
