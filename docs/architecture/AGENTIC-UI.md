@@ -240,6 +240,32 @@ It exits 1 if any check fails.
 
 Cache token counts are also saved on `agent_messages`.
 
+## 8a. Rendering and responsive layout (Phase 02.3)
+
+**One renderer.** `/agent` and the side panel both render replies through `ChatView`'s `MessageList` → `RichText` → `app/components/agent/Markdown.tsx`. There is no second renderer.
+
+- **Library:** `react-markdown` 10 + `remark-gfm` 4 (added in Phase 02.3). Reason: GFM tables, nested lists, blockquotes and code fences need a real parser; the old hand-written line parser showed tables as raw pipes. Both libraries render to React elements (no `dangerouslySetInnerHTML`).
+- **Cost:** about 157 KB minified / 47 KB gzip, in its own chunk. `RichText` loads it with `React.lazy`, so it is fetched only when a reply is on screen (verified in a production build: not loaded on the dashboard with the panel closed). Until it loads, the reply shows as plain escaped text.
+- **Safety:**
+  - `skipHtml`, and no `rehype-raw`: raw HTML in a reply is never rendered;
+  - only the elements in `ALLOWED_ELEMENTS` (`markdownText.ts`) are produced; images and task-list checkboxes are dropped (their text is kept);
+  - links: `urlTransform` + the `a` component allow only AriClear pages (`isAllowedLink` in `lib/agent/display.ts`: `/scan/<uuid>`, `/history`, `/dashboard`, `/pricing`, `/scan`, `/agent`). External sites, `javascript:`, `data:` and protocol-relative targets are shown as plain words. Bare URLs are not auto-linked.
+- **Streaming** (`prepareMarkdown(text, streaming)`), applied only to the last text part of the message that is still streaming:
+  - an unterminated code fence is closed for rendering;
+  - on the last line, a dangling `**` or unmatched backtick is closed (or a lone trailing `**` removed);
+  - a link whose target is still arriving shows only its text;
+  - tables need nothing special: a header row alone is a paragraph until its delimiter row arrives.
+  Finished messages are rendered exactly as saved.
+- **Overflow:** paragraphs and list items wrap anywhere; code blocks and tables scroll sideways inside their own box (`role="region"`, focusable, so keyboard users can scroll). Table columns keep their natural width (cells wrap at 18rem).
+
+**Cards follow their container, not the viewport.** Each card (`Shell` in `app/agent/components/Cards.tsx`) is an `@container`. Score grids use `grid-cols-1 @3xs:grid-cols-2 @lg:grid-cols-4`: 4 columns from 32rem of card width (wide `/agent`), 2 in the side panel, 1 on a 390px phone page (2 in the mobile drawer). Labels wrap; nothing is truncated with an ellipsis.
+
+**Scoring versions in cards.** `scan_summary`, `scan_history` and the new `portfolio` card show a "Legacy scoring (v1)" tag for v1 scans. When the scans in a card use different methods, the card says they are not directly comparable and suggests rescanning legacy sites; it never ranks, averages or shows a change across versions. Cards saved before Phase 02.3 have no version and get no tag (nothing is guessed).
+
+**Accessibility.** The message list is `role="log"` with `aria-busy` while streaming; the composer textarea and Stop/Send buttons have labels and visible focus rings; Escape closes the side panel (except while typing in an input); the mobile drawer uses `dvh` so the composer stays above mobile browser bars.
+
+**Verified** (local stack, headless Chrome, 2026-12-05) at 1440, 820 and 390 px: no page or panel overflow, no clipped score labels, tables scroll inside their box. Screenshots: `docs/phases/screenshots/phase-02.3/`. Tests: `tests/unit/agent-markdown.test.ts`.
+
 ## 9. Not built (PROPOSED)
 
 - Auto-submission of any form. This will not be built: every submit needs a user click.

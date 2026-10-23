@@ -25,6 +25,8 @@ export type ScanSummaryCard = {
 	human: number;
 	ai: number;
 	technical: number | null;
+	/** Scoring methodology (1 = legacy, 2 = rubric). Absent on cards saved before Phase 02.3. */
+	scoringVersion?: number;
 };
 
 export type ScanHistoryCard = {
@@ -37,6 +39,33 @@ export type ScanHistoryCard = {
 		overall: number;
 		human: number;
 		ai: number;
+		/** Absent on cards saved before Phase 02.3. */
+		scoringVersion?: number;
+	}>;
+};
+
+/**
+ * Every tracked website with its latest scan (Phase 02.3). All numbers come
+ * from saved scans via lib/agent/services; the model never supplies them.
+ * `mixedVersions` is true when the latest scans use different scoring
+ * methods: the UI then says the scores are not directly comparable and
+ * shows no ranking or average.
+ */
+export type PortfolioCard = {
+	kind: 'portfolio';
+	mixedVersions: boolean;
+	sites: Array<{
+		domain: string;
+		/** null when the site has no scan yet. */
+		scanId: string | null;
+		createdAt: string | null;
+		scoringVersion: number | null;
+		human: number | null;
+		ai: number | null;
+		technical: number | null;
+		overall: number | null;
+		/** Open (not marked done) issues of the latest scan; null when unknown. */
+		openIssues: number | null;
 	}>;
 };
 
@@ -96,6 +125,7 @@ export type ReportLinkCard = {
 export type AgentCard =
 	| ScanSummaryCard
 	| ScanHistoryCard
+	| PortfolioCard
 	| RecommendationsCard
 	| ScanProposalCard
 	| FormActionCard

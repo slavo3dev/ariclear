@@ -1,8 +1,9 @@
 // lib/agent/chat.ts
 // SERVER ONLY. One chat request to Ari Agent (POST /api/agent/chat), after
 // the route has checked the session:
-//   validate -> limits (per minute, per day by plan; fail closed) ->
-//   conversation (owned) -> claim the turn lock -> verified page context ->
+//   validate -> per-minute limit (fail closed) -> conversation checks ->
+//   daily quota (counted only for turns that will run; fail closed) ->
+//   verified page context ->
 //   run the agent, streaming NDJSON events -> save the completed turn ->
 //   release the lock.
 //
@@ -17,7 +18,7 @@
 import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiLimits, DAY_MS } from '@/lib/ai/limits';
-import { rateLimit, rateLimitAll } from '@/lib/security/rateLimit';
+import { rateLimit } from '@/lib/security/rateLimit';
 import { getEntitlements } from '@/lib/entitlements.server';
 import { createLogger, errorCode } from '@/lib/logger';
 import { getAgentModel } from './model';
@@ -89,6 +90,25 @@ export function parseChatBody(raw: unknown): ChatBody | string {
 	return { message, conversationId, scanId, context };
 }
 
+function limitsUnavailable(): Response {
+	log.error('limits unavailable', { cause: 'rate_limit_store_unavailable' });
+	return json(503, 'Ari is not available right now. Please try again in a minute.');
+}
+
+function tooMany(retryAfterSec: number, perDay: number, isPaid: boolean): Response {
+	const daily = retryAfterSec > 60;
+	return NextResponse.json(
+		{
+			error: daily
+				? `You have used today’s ${perDay} messages with Ari. Please come back tomorrow.`
+				: 'Too many messages. Please wait a moment.',
+			rateLimited: true,
+			...(daily && !isPaid ? { requiresUpgrade: true } : {}),
+		},
+		{ status: 429, headers: { 'Retry-After': String(retryAfterSec) } },
+	);
+}
+
 export async function handleChat(req: Request, userId: string, db: SupabaseClient): Promise<Response> {
 	const body = parseChatBody(await req.json().catch(() => null));
 	if (typeof body === 'string') return json(400, body);
@@ -112,30 +132,15 @@ export async function handleChat(req: Request, userId: string, db: SupabaseClien
 	if (perDay === 0) {
 		return json(403, 'Ari is part of the paid plans.', { requiresUpgrade: true });
 	}
-	const limit = await rateLimitAll(
-		[
-			[`agent:${userId}`, AGENT_MESSAGES_PER_MINUTE, 60_000],
-			[`agent-day:${userId}`, perDay, DAY_MS],
-		],
-		{ failClosed: true },
-	);
-	if (limit.storeUnavailable) {
-		log.error('limits unavailable', { cause: 'rate_limit_store_unavailable' });
-		return json(503, 'Ari is not available right now. Please try again in a minute.');
-	}
-	if (!limit.ok) {
-		const daily = limit.retryAfterSec > 60;
-		return NextResponse.json(
-			{
-				error: daily
-					? `You have used today’s ${perDay} messages with Ari. Please come back tomorrow.`
-					: 'Too many messages. Please wait a moment.',
-				rateLimited: true,
-				...(daily && !isPaid ? { requiresUpgrade: true } : {}),
-			},
-			{ status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
-		);
-	}
+	// Per-minute window first (abuse protection; every request counts).
+	const minute = await rateLimit(`agent:${userId}`, AGENT_MESSAGES_PER_MINUTE, 60_000, { failClosed: true });
+	if (minute.storeUnavailable) return limitsUnavailable();
+	if (!minute.ok) return tooMany(minute.retryAfterSec, perDay, isPaid);
+
+	// The daily message quota is counted only for a turn that will run: a
+	// request refused for a foreign, full or busy conversation (404/409)
+	// does not use one of the day's messages.
+	const countDaily = () => rateLimit(`agent-day:${userId}`, perDay, DAY_MS, { failClosed: true });
 
 	// Conversation: an existing one must be the user's and free (turn lock);
 	// otherwise start one (created already claimed).
@@ -150,7 +155,16 @@ export async function handleChat(req: Request, userId: string, db: SupabaseClien
 			if (!(await claimTurn(userId, conversation.id))) {
 				return json(409, 'Ari is still answering in another window. Wait for it to finish.', { busy: true });
 			}
+			const daily = await countDaily();
+			if (!daily.ok) {
+				await releaseTurn(userId, conversation.id);
+				return daily.storeUnavailable ? limitsUnavailable() : tooMany(daily.retryAfterSec, perDay, isPaid);
+			}
 		} else {
+			const daily = await countDaily();
+			if (!daily.ok) {
+				return daily.storeUnavailable ? limitsUnavailable() : tooMany(daily.retryAfterSec, perDay, isPaid);
+			}
 			conversation = await createConversation(userId, body.message.slice(0, 60));
 		}
 	} catch (err) {

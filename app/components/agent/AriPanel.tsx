@@ -94,6 +94,20 @@ export function AriPanel() {
 		ask(pending.prompt);
 	}, [open, pending, consume, ask, chat.streaming]);
 
+	// Escape closes the panel (keyboard users), unless focus is in a field
+	// with its own Escape behaviour (rename input).
+	useEffect(() => {
+		if (!open) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape' || e.defaultPrevented) return;
+			const t = e.target as HTMLElement | null;
+			if (t?.tagName === 'INPUT') return;
+			dispatch?.({ type: 'close' });
+		};
+		window.addEventListener('keydown', onKey);
+		return () => window.removeEventListener('keydown', onKey);
+	}, [open, dispatch]);
+
 	// Resize by dragging the left edge.
 	const onResizeStart = (e: React.PointerEvent) => {
 		e.preventDefault();
@@ -161,8 +175,8 @@ export function AriPanel() {
 				style={desktop ? { width } : undefined}
 				className={
 					desktop
-						? 'fixed right-0 top-0 z-40 flex h-screen flex-col border-l border-choco-100 bg-cream-50 shadow-xl'
-						: 'fixed inset-x-0 bottom-0 z-50 flex h-[88vh] flex-col rounded-t-3xl border-t border-choco-100 bg-cream-50 shadow-2xl'
+						? 'fixed right-0 top-0 z-40 flex h-dvh max-w-full flex-col border-l border-choco-100 bg-cream-50 shadow-xl'
+						: 'fixed inset-x-0 bottom-0 z-50 flex h-[88dvh] max-w-full flex-col rounded-t-3xl border-t border-choco-100 bg-cream-50 shadow-2xl'
 				}>
 				{desktop && (
 					<div
@@ -181,7 +195,8 @@ export function AriPanel() {
 						type='button'
 						onClick={() => setShowList((v) => !v)}
 						aria-expanded={showList}
-						className='min-w-0 flex-1 text-left'>
+						aria-label={`Conversation: ${title}. Show conversations`}
+						className='min-w-0 flex-1 rounded-lg text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-choco-300'>
 						<span className='block text-[10px] font-semibold uppercase tracking-[0.12em] text-choco-500'>Ari · beta</span>
 						<span className='block truncate text-sm font-semibold text-choco-900'>
 							{title} <span className='text-choco-400'>▾</span>
@@ -276,7 +291,7 @@ export function AriPanel() {
 				</div>
 
 				{/* Messages */}
-				<div className='flex-1 overflow-y-auto px-4 py-4'>
+				<div className='min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4'>
 					{chat.loadingConversation ? (
 						<p className='text-xs text-choco-500'>Loading conversation…</p>
 					) : chat.messages.length === 0 ? (

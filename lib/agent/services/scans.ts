@@ -89,6 +89,8 @@ export type ScanListItem = {
 	technical: number | null;
 	/** Scoring methodology; scores of different versions are not directly comparable. */
 	scoringVersion: number;
+	/** Issues of this scan not marked done (canonical report). */
+	openIssues: number;
 };
 
 type ScanRow = ScanRowLike & { id: string };
@@ -112,6 +114,7 @@ function listItem(r: ScanRow): ScanListItem {
 		ai: r.ai_score,
 		technical: r.technical_score ?? null,
 		scoringVersion: scoringVersionOf(r),
+		openIssues: canonicalFromScanRow(r).issues.filter((i) => !i.done).length,
 	};
 }
 

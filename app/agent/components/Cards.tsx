@@ -4,6 +4,15 @@
 // Structured results inside Ari's replies. Data comes from tool results
 // (saved scans), never from the model's text. Score colours come from
 // lib/score.
+//
+// Layout follows the card's own width (CSS container queries, Tailwind
+// `@container`), not the browser width: the same card is 4 columns in the
+// wide /agent page, 2 in the side panel and 1–2 on a phone. Labels wrap
+// instead of being cut off.
+//
+// Scoring versions: scans scored with different methods (legacy v1, rubric
+// v2) are not comparable. Cards tag legacy scans and never rank, average or
+// show a change across versions.
 
 import Link from 'next/link';
 import { useState } from 'react';
@@ -12,6 +21,7 @@ import { FormActionCardView, ReportLinkCardView } from '@/app/components/agent/F
 import type {
 	AgentCard,
 	RecommendationsCard,
+	PortfolioCard,
 	ScanHistoryCard,
 	ScanProposalCard,
 	ScanSummaryCard,
@@ -22,9 +32,11 @@ const date = (iso: string) =>
 
 function Shell({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
 	return (
-		<div className='rounded-2xl border border-choco-100 bg-white p-4 shadow-sm'>
-			<div className='mb-3 flex items-center justify-between gap-3'>
-				<p className='text-[11px] font-semibold uppercase tracking-[0.12em] text-choco-500'>{title}</p>
+		<div className='@container min-w-0 rounded-2xl border border-choco-100 bg-white p-4 shadow-sm'>
+			<div className='mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
+				<p className='min-w-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-choco-500 [overflow-wrap:anywhere]'>
+					{title}
+				</p>
 				{action}
 			</div>
 			{children}
@@ -32,22 +44,52 @@ function Shell({ title, children, action }: { title: string; children: React.Rea
 	);
 }
 
+/** 1 column below 16rem, 2 from 16rem, 4 from 32rem of card width. */
+export const SCORE_GRID = 'grid grid-cols-1 gap-2 @3xs:grid-cols-2 @lg:grid-cols-4';
+
 function Score({ label, value }: { label: string; value: number | null }) {
-	if (value === null) {
-		return (
-			<div className='rounded-xl bg-cream-50 px-3 py-2 ring-1 ring-choco-100'>
-				<p className='text-[10px] font-semibold uppercase tracking-widest text-choco-500'>{label}</p>
-				<p className='text-lg font-bold text-choco-300'>—</p>
-			</div>
-		);
-	}
-	const badge = scoreBadge(value);
+	const badge = value === null ? null : scoreBadge(value);
 	return (
-		<div className='rounded-xl bg-cream-50 px-3 py-2 ring-1 ring-choco-100'>
-			<p className='text-[10px] font-semibold uppercase tracking-widest text-choco-500'>{label}</p>
-			<p className={`text-lg font-bold ${scoreText(value)}`}>{value}</p>
-			<span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.classes}`}>{badge.label}</span>
+		<div className='min-w-0 rounded-xl bg-cream-50 px-3 py-2 ring-1 ring-choco-100' data-score-label={label}>
+			<p className='text-[10px] font-semibold uppercase leading-snug tracking-wider text-choco-500 [overflow-wrap:anywhere]'>
+				{label}
+			</p>
+			{value === null || !badge ? (
+				<p className='text-lg font-bold text-choco-300'>
+					<span aria-hidden>—</span>
+					<span className='sr-only'>not available</span>
+				</p>
+			) : (
+				<>
+					<p className={`text-lg font-bold ${scoreText(value)}`}>{value}</p>
+					<span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.classes}`}>{badge.label}</span>
+				</>
+			)}
 		</div>
+	);
+}
+
+/** "Legacy scoring (v1)" for old-method scans; nothing for v2 or unknown. */
+export function VersionTag({ version }: { version: number | null | undefined }) {
+	if (version !== 1) return null;
+	return (
+		<span className='inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200'>
+			Legacy scoring (v1)
+		</span>
+	);
+}
+
+/** True when the known versions in a list differ (unknown versions are ignored). */
+export function versionsDiffer(versions: Array<number | null | undefined>): boolean {
+	return new Set(versions.filter((v): v is number => typeof v === 'number')).size > 1;
+}
+
+function MixedVersionsNote() {
+	return (
+		<p className='mb-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200' data-mixed-versions=''>
+			These scans use different scoring methods, so their scores are not directly comparable. Rescan sites marked
+			&ldquo;Legacy scoring (v1)&rdquo; to compare them fairly.
+		</p>
 	);
 }
 
@@ -60,7 +102,12 @@ function SummaryCard({ card }: { card: ScanSummaryCard }) {
 					Open report →
 				</Link>
 			}>
-			<div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+			{card.scoringVersion === 1 && (
+				<div className='mb-2'>
+					<VersionTag version={1} />
+				</div>
+			)}
+			<div className={SCORE_GRID}>
 				<Score label='Overall' value={card.overall} />
 				<Score label='Human Understanding' value={card.human} />
 				<Score label='AI Understanding' value={card.ai} />
@@ -79,12 +126,15 @@ function HistoryCard({ card }: { card: ScanHistoryCard }) {
 					All scans →
 				</Link>
 			}>
+			{versionsDiffer(card.scans.map((s) => s.scoringVersion)) && <MixedVersionsNote />}
 			<ul className='divide-y divide-choco-100'>
 				{card.scans.map((s) => (
-					<li key={s.scanId} className='flex items-center justify-between gap-3 py-2 text-sm'>
+					<li key={s.scanId} className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm'>
 						<div className='min-w-0'>
-							<p className='truncate font-medium text-choco-900'>{s.domain}</p>
-							<p className='text-xs text-choco-500'>{date(s.createdAt)}</p>
+							<p className='font-medium text-choco-900 [overflow-wrap:anywhere]'>{s.domain}</p>
+							<p className='flex flex-wrap items-center gap-1.5 text-xs text-choco-500'>
+								{date(s.createdAt)} <VersionTag version={s.scoringVersion} />
+							</p>
 						</div>
 						<div className='flex shrink-0 items-center gap-3 text-xs text-choco-600'>
 							<span>
@@ -97,6 +147,55 @@ function HistoryCard({ card }: { card: ScanHistoryCard }) {
 								{s.overall}
 							</Link>
 						</div>
+					</li>
+				))}
+			</ul>
+		</Shell>
+	);
+}
+
+function PortfolioView({ card }: { card: PortfolioCard }) {
+	return (
+		<Shell
+			title={`Your websites · ${card.sites.length}`}
+			action={
+				<Link href='/dashboard' className='text-xs font-semibold text-choco-600 hover:text-choco-900'>
+					Dashboard →
+				</Link>
+			}>
+			{card.mixedVersions && <MixedVersionsNote />}
+			{/* Listed in the order the server sent: no ranking. */}
+			<ul className='space-y-3'>
+				{card.sites.map((s) => (
+					<li key={s.domain} className='rounded-xl ring-1 ring-choco-100'>
+						<div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 pt-2.5'>
+							<div className='min-w-0'>
+								<p className='text-sm font-semibold text-choco-900 [overflow-wrap:anywhere]'>{s.domain}</p>
+								<p className='flex flex-wrap items-center gap-1.5 text-xs text-choco-500'>
+									{s.createdAt ? `Scanned ${date(s.createdAt)}` : 'Not scanned yet'}
+									<VersionTag version={s.scoringVersion} />
+									{s.openIssues !== null && (
+										<span>
+											· {s.openIssues} open {s.openIssues === 1 ? 'issue' : 'issues'}
+										</span>
+									)}
+								</p>
+							</div>
+							{s.scanId && (
+								<Link href={`/scan/${s.scanId}`} className='text-xs font-semibold text-choco-600 hover:text-choco-900'>
+									Open report →
+								</Link>
+							)}
+						</div>
+						{s.scanId && (
+							<div className={`${SCORE_GRID} p-3`}>
+								<Score label='Overall' value={s.overall} />
+								<Score label='Human Understanding' value={s.human} />
+								<Score label='AI Understanding' value={s.ai} />
+								<Score label='Technical' value={s.technical} />
+							</div>
+						)}
+						{!s.scanId && <div className='pb-2.5' />}
 					</li>
 				))}
 			</ul>
@@ -244,6 +343,8 @@ export function CardView({ card }: { card: AgentCard }) {
 			return <SummaryCard card={card} />;
 		case 'scan_history':
 			return <HistoryCard card={card} />;
+		case 'portfolio':
+			return <PortfolioView card={card} />;
 		case 'recommendations':
 			return <RecommendationsList card={card} />;
 		case 'scan_proposal':

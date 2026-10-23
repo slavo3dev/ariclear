@@ -15,6 +15,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Button, useAuth, AuthModal } from '@ariclear/components';
 import { getTierBadgeColor, getTierLabel } from '@/lib/plans';
 import { createLogger, errorCode } from '@/lib/logger';
+import { sharedGet } from '@/lib/api/sharedGet';
 
 const log = createLogger('navbar');
 
@@ -122,9 +123,10 @@ export function Navbar() {
 		let alive = true;
 		(async () => {
 			try {
-				const res = await fetch('/api/subscription');
-				if (!res.ok) return;
-				const data = (await res.json()) as SubscriptionInfo;
+				// Shared with the dashboard's request when both load together.
+				const res = await sharedGet<SubscriptionInfo>('/api/subscription');
+				if (!res.ok || !res.data) return;
+				const data = res.data;
 				queueMicrotask(() => {
 					if (alive) setSubscription(data);
 				});

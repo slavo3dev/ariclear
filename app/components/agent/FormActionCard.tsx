@@ -16,7 +16,7 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { FORM_REGISTRY, overwrites, validateProposal } from '@/lib/agent/actions';
+import { applyFormProposal, FORM_REGISTRY, undoFormProposal, validateProposal } from '@/lib/agent/actions';
 import type { FormActionCard, ReportLinkCard } from '@/lib/agent/types';
 import { useAriState } from './AriContext';
 
@@ -40,7 +40,7 @@ export function FormActionCardView({ card }: { card: FormActionCard }) {
 	const current = adapter ? safeValues(adapter.getValues) : {};
 
 	const shell = (children: React.ReactNode) => (
-		<div className='rounded-2xl border border-choco-100 bg-white p-4 shadow-sm' data-testid='form-action-card'>
+		<div className='min-w-0 rounded-2xl border border-choco-100 bg-white p-4 shadow-sm' data-testid='form-action-card'>
 			<p className='text-[11px] font-semibold uppercase tracking-[0.12em] text-choco-500'>
 				Suggested {spec ? spec.label.toLowerCase() : 'form'} values
 			</p>
@@ -57,13 +57,12 @@ export function FormActionCardView({ card }: { card: FormActionCard }) {
 
 	const apply = (force: boolean) => {
 		if (!adapter) return;
-		const before = safeValues(adapter.getValues);
-		const replaced = overwrites(before, fields);
-		if (replaced.length > 0 && !force) {
-			setState({ step: 'confirm_overwrite', fields: replaced });
+		const result = applyFormProposal({ getValues: () => safeValues(adapter.getValues), setValues: adapter.setValues }, fields, force);
+		if (result.status === 'needs_confirm') {
+			setState({ step: 'confirm_overwrite', fields: result.fields });
 			return;
 		}
-		adapter.setValues(fields);
+		const before = result.previous;
 		setState({ step: 'applied', previous: before });
 		toast((t) => (
 			<span className='flex items-center gap-3'>
@@ -72,7 +71,7 @@ export function FormActionCardView({ card }: { card: FormActionCard }) {
 					type='button'
 					className='font-semibold underline'
 					onClick={() => {
-						adapter.setValues(before);
+						undoFormProposal(adapter, before);
 						setState({ step: 'undone' });
 						toast.dismiss(t.id);
 					}}>
@@ -84,7 +83,7 @@ export function FormActionCardView({ card }: { card: FormActionCard }) {
 
 	const undo = () => {
 		if (!adapter || state.step !== 'applied') return;
-		adapter.setValues(state.previous);
+		undoFormProposal(adapter, state.previous);
 		setState({ step: 'undone' });
 	};
 
@@ -108,7 +107,7 @@ export function FormActionCardView({ card }: { card: FormActionCard }) {
 							{adapter && now && now !== value && (
 								<dd className='mt-0.5 text-xs text-choco-400 line-through'>{now}</dd>
 							)}
-							<dd className='mt-0.5 whitespace-pre-wrap break-words text-sm text-choco-900'>{value}</dd>
+							<dd className='mt-0.5 whitespace-pre-wrap text-sm text-choco-900 [overflow-wrap:anywhere]'>{value}</dd>
 						</div>
 					);
 				})}
@@ -192,7 +191,7 @@ export function ReportLinkCardView({ card }: { card: ReportLinkCard }) {
 		<div className='flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-choco-100 bg-white p-4 shadow-sm'>
 			<div className='min-w-0'>
 				<p className='text-[11px] font-semibold uppercase tracking-[0.12em] text-choco-500'>Report</p>
-				<p className='truncate text-sm font-semibold text-choco-900'>{card.domain}</p>
+				<p className='text-sm font-semibold text-choco-900 [overflow-wrap:anywhere]'>{card.domain}</p>
 				{card.reason && <p className='text-xs text-choco-600'>{card.reason}</p>}
 			</div>
 			<Link

@@ -153,6 +153,21 @@ describe('POST /api/agent/chat', () => {
 		expect(await res.json()).toMatchObject({ rateLimited: true, requiresUpgrade: true });
 	});
 
+	it('a rejected request (foreign or busy conversation) does not use a daily message', async () => {
+		process.env.AI_AGENT_MESSAGES_PER_DAY_FREE = '1';
+		expect((await send({ message: 'stray', conversationId: OTHER_CONV })).status).toBe(404);
+		// The day's single message is still available.
+		const first = await readStream(await send({ message: 'one' }));
+		const id = first[0].id as string;
+		// Busy: a claimed conversation refuses without counting.
+		db.tables.agent_conversations.find((c) => c.id === id)!.turn_started_at = new Date().toISOString();
+		expect((await send({ message: 'dup', conversationId: id })).status).toBe(409);
+		db.tables.agent_conversations.find((c) => c.id === id)!.turn_started_at = null;
+		// Now over the cap: 429, and the lock is released again.
+		expect((await send({ message: 'two', conversationId: id })).status).toBe(429);
+		expect(db.tables.agent_conversations.find((c) => c.id === id)!.turn_started_at).toBeNull();
+	});
+
 	it('uses the paid daily cap for paid plans', async () => {
 		process.env.AI_AGENT_MESSAGES_PER_DAY_FREE = '1';
 		process.env.AI_AGENT_MESSAGES_PER_DAY_PAID = '2';

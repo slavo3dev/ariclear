@@ -79,10 +79,10 @@ export function AgentClient({ initialConversationId, initialAsk, initialScanId }
 	const sendText = (t: string) => void chat.send(t, { scanId: focusScanId });
 
 	return (
-		<div className='grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]'>
+		<div className='grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[260px_minmax(0,1fr)]'>
 			<div className='hidden md:block md:h-[calc(100vh-10rem)]'>{list}</div>
 
-			<section className='flex min-h-[calc(100vh-10rem)] flex-col rounded-3xl border border-choco-100 bg-cream-50/60'>
+			<section className='flex min-h-[calc(100vh-10rem)] min-w-0 flex-col rounded-3xl border border-choco-100 bg-cream-50/60'>
 				<div className='flex items-center justify-between gap-3 border-b border-choco-100 px-4 py-3'>
 					<div className='min-w-0'>
 						<p className='text-[11px] font-semibold uppercase tracking-[0.12em] text-choco-500'>Ari Agent · beta</p>

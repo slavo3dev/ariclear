@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAriClearServer } from '@/lib/supabase/auth/server';
 import { createLogger } from '@/lib/logger';
+import { SCAN_SUMMARY_COLUMNS } from '@/lib/scans/stats';
 
 const log = createLogger('scans');
 
@@ -25,29 +26,32 @@ export async function GET(request: NextRequest) {
 		const { searchParams } = new URL(request.url);
 		const filter = searchParams.get('filter');
 		const sortBy = searchParams.get('sortBy') || 'date';
-
-		let query = supabase.from('scans').select('*').eq('user_id', user.id);
-
-		if (filter === 'recent') {
-			const weekAgo = new Date();
-			weekAgo.setDate(weekAgo.getDate() - 7);
-			query = query.gte('created_at', weekAgo.toISOString());
-		} else if (filter === 'low-score') {
-			query = query.lt('overall_score', 70);
-		}
-
-		if (sortBy === 'score') {
-			query = query.order('overall_score', { ascending: false });
-		} else {
-			query = query.order('created_at', { ascending: false });
-		}
-
+		// view=summary: scores, dates and issues only (dashboard and pickers).
+		const summary = searchParams.get('view') === 'summary';
 		const limitParam = Number(searchParams.get('limit'));
-		if (Number.isInteger(limitParam) && limitParam > 0) {
-			query = query.limit(Math.min(limitParam, 100));
-		}
 
-		const { data, error } = await query;
+		const build = (columns: string) => {
+			let query = supabase.from('scans').select(columns).eq('user_id', user.id);
+
+			if (filter === 'recent') {
+				const weekAgo = new Date();
+				weekAgo.setDate(weekAgo.getDate() - 7);
+				query = query.gte('created_at', weekAgo.toISOString());
+			} else if (filter === 'low-score') {
+				query = query.lt('overall_score', 70);
+			}
+			query =
+				sortBy === 'score'
+					? query.order('overall_score', { ascending: false })
+					: query.order('created_at', { ascending: false });
+			if (Number.isInteger(limitParam) && limitParam > 0) query = query.limit(Math.min(limitParam, 100));
+			return query;
+		};
+
+		let { data, error } = await build(summary ? SCAN_SUMMARY_COLUMNS : '*');
+		// A database without migration 20261205000000 has no scoring_version
+		// column (42703): fall back to the full row.
+		if (summary && error?.code === '42703') ({ data, error } = await build('*'));
 
 		if (error) {
 			log.error('list failed', { code: error.code ?? 'unknown' });

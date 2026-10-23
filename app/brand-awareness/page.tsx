@@ -106,7 +106,7 @@ function BrandAwareness() {
 	useEffect(() => {
 		if (!user) return;
 		let alive = true;
-		fetch('/api/scans?limit=100')
+		fetch('/api/scans?limit=100&view=summary')
 			.then((r) => (r.ok ? r.json() : null))
 			.then((d) => {
 				if (!alive || !d?.scans) return;

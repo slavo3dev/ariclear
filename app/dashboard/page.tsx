@@ -16,6 +16,7 @@ import { createLogger, errorCode } from '@/lib/logger';
 import { scoreText } from '@/lib/score';
 import { scoringVersionOf } from '@/lib/report/canonical';
 import { scoresComparable } from '@/lib/scoring/types';
+import { sharedGet } from '@/lib/api/sharedGet';
 
 const log = createLogger('dashboard');
 
@@ -109,11 +110,12 @@ export default function DashboardPage() {
 		(async () => {
 			try {
 				const [subRes, scansRes] = await Promise.all([
-					fetch('/api/subscription'),
-					fetch('/api/scans?limit=100'),
+					// One request shared with the navbar (lib/api/sharedGet).
+					sharedGet<Subscription>('/api/subscription'),
+					fetch('/api/scans?limit=100&view=summary'),
 				]);
 				if (!alive) return;
-				if (subRes.ok) setSub(await subRes.json());
+				if (subRes.ok && subRes.data) setSub(subRes.data);
 				if (scansRes.ok) setScans(((await scansRes.json()).scans ?? []) as Scan[]);
 				if (!subRes.ok || !scansRes.ok) setLoadError(true);
 			} catch (error) {

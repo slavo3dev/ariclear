@@ -253,3 +253,45 @@ describe('estimateCostUsd', () => {
 		expect(estimateCostUsd('fake-1', { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBeNull();
 	});
 });
+
+describe('applying a form proposal and undo (Phase 02.3)', async () => {
+	const { applyFormProposal, undoFormProposal } = await import('@/lib/agent/actions');
+	const form = (init: Record<string, string>) => {
+		let values = { ...init };
+		return {
+			getValues: () => ({ ...values }),
+			setValues: (v: Record<string, string>) => {
+				values = { ...values, ...v };
+			},
+			read: () => values,
+		};
+	};
+
+	it('fills empty fields at once and undo restores them', () => {
+		const f = form({ headline: '', subheadline: '', cta: '' });
+		const r = applyFormProposal(f, { headline: 'New headline', cta: 'Call now' }, false);
+		expect(r.status).toBe('applied');
+		expect(f.read()).toEqual({ headline: 'New headline', subheadline: '', cta: 'Call now' });
+		if (r.status === 'applied') undoFormProposal(f, r.previous);
+		expect(f.read()).toEqual({ headline: '', subheadline: '', cta: '' });
+	});
+
+	it('asks before replacing typed text and changes nothing until confirmed', () => {
+		const f = form({ headline: 'Mine', cta: '' });
+		const r = applyFormProposal(f, { headline: 'Ari', cta: 'Go' }, false);
+		expect(r).toEqual({ status: 'needs_confirm', fields: ['headline'] });
+		expect(f.read()).toEqual({ headline: 'Mine', cta: '' });
+		const forced = applyFormProposal(f, { headline: 'Ari', cta: 'Go' }, true);
+		expect(f.read()).toEqual({ headline: 'Ari', cta: 'Go' });
+		if (forced.status === 'applied') undoFormProposal(f, forced.previous);
+		expect(f.read()).toEqual({ headline: 'Mine', cta: '' });
+	});
+
+	it('undo leaves fields Ari did not change, even if edited after applying', () => {
+		const f = form({ headline: '', subheadline: 'typed', cta: '' });
+		const r = applyFormProposal(f, { headline: 'Ari' }, false);
+		f.setValues({ subheadline: 'edited later' });
+		if (r.status === 'applied') undoFormProposal(f, r.previous);
+		expect(f.read()).toEqual({ headline: '', subheadline: 'edited later', cta: '' });
+	});
+});

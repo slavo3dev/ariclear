@@ -136,7 +136,10 @@ function AssistantMessage({ parts, streaming }: { parts: DisplayPart[]; streamin
 					</div>
 				)}
 				{parts.map((p, i) => {
-					if (p.type === 'text') return p.text.trim() ? <RichText key={i} text={p.text} /> : null;
+					if (p.type === 'text')
+						return p.text.trim() ? (
+							<RichText key={i} text={p.text} streaming={streaming && i === parts.length - 1} />
+						) : null;
 					if (p.type === 'tool') return <ToolStep key={p.id} part={p} />;
 					return <CardView key={i} card={p.card} />;
 				})}
@@ -170,7 +173,7 @@ export function MessageList({
 	}, [messages, streaming, error]);
 
 	return (
-		<div className='space-y-6'>
+		<div className='min-w-0 space-y-6' role='log' aria-label='Conversation with Ari' aria-busy={streaming}>
 			{messages.map((m, i) =>
 				m.role === 'user' ? (
 					<UserMessage key={m.id} text={m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')} />
@@ -294,14 +297,18 @@ export function Composer({
 					{note ?? 'Ari explains your saved scans. AI Visibility is not measured yet.'}
 				</p>
 				{streaming ? (
-					<button type='button' onClick={onStop} className='rounded-full border border-choco-300 px-4 py-1.5 text-xs font-semibold text-choco-700 hover:bg-cream-50'>
+					<button
+						type='button'
+						onClick={onStop}
+						aria-label='Stop the reply'
+						className='rounded-full border border-choco-300 px-4 py-1.5 text-xs font-semibold text-choco-700 hover:bg-cream-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-choco-300'>
 						Stop
 					</button>
 				) : (
 					<button
 						type='submit'
 						disabled={disabled || !text.trim()}
-						className='rounded-full bg-choco-800 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-choco-900 disabled:opacity-40'>
+						className='rounded-full bg-choco-800 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-choco-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-choco-300 disabled:opacity-40'>
 						Send
 					</button>
 				)}

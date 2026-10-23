@@ -8,7 +8,8 @@ The product has three pillars (Human Understanding, AI Understanding, AI Visibil
 |---|---|---|
 | 01 | Foundation, stabilization and cleanup | **done** (merged to `main`) |
 | 02 | Ari Agent foundation | **in review** (uncommitted on `main`) |
-| 02.2 | QA remediation and contextual agentic experience | **in review** (uncommitted on `main`) |
+| 02.2 | QA remediation and contextual agentic experience | **done** (on `main`, deployed 2026-12-05) |
+| 02.3 | Final stabilization and agent UI fixes | **in review** (uncommitted on `main`) |
 | 03 | Production hardening and decisions | proposed |
 | 04 | AI Visibility engine (MVP) | proposed |
 | 05 | Local business signals | proposed |
@@ -36,7 +37,7 @@ Report: [PHASE-01.md](../phases/PHASE-01.md).
 
 Report: [PHASE-02.md](../phases/PHASE-02.md).
 
-## Phase 02.2: QA remediation and contextual agentic experience (in review)
+## Phase 02.2: QA remediation and contextual agentic experience (done)
 Added by the owner after the 2026-12-05 manual QA ([MANUAL-QA-2026-12-05.md](../qa/MANUAL-QA-2026-12-05.md)). Several items planned for Phase 03 were pulled forward and are now **done in the working tree**:
 - **`/agent` 503:** diagnosed (migration not applied on production, PGRST205); diagnostic causes in logs; `pnpm agent:doctor`.
 - **Scoring v2:** rubric points computed in code; evidence verification; no prompt anchoring; versioned; labelled fixture eval. See [SCORING-ENGINE.md](../architecture/SCORING-ENGINE.md). This replaces the Phase 03 "scoring accuracy" item.
@@ -49,9 +50,24 @@ Added by the owner after the 2026-12-05 manual QA ([MANUAL-QA-2026-12-05.md](../
 
 Report: [PHASE-02.2.md](../phases/PHASE-02.2.md).
 
+## Phase 02.3: Final stabilization and agent UI fixes (in review)
+After the owner applied the migrations and found more issues in manual QA:
+- one shared, safe Markdown renderer (tables, streaming);
+- responsive agent cards using container queries;
+- awareness of scoring versions in Ari, plus a portfolio card;
+- the `/history` average uses current-method scans only;
+- fewer duplicate requests (subscription, scans summary, conversation list);
+- GA restricted to production;
+- the daily quota counts only turns that run;
+- a reproducible local QA database;
+- migration verification.
+
+Report: [PHASE-02.3.md](../phases/PHASE-02.3.md).
+
 ## Phase 03: Production hardening and decisions (proposed)
 - **Owner actions:**
-  - apply the Ari Agent migration and the scoring v2 migration;
+  - confirm `record_scan` writes `scoring_version` and repair the CLI migration history (migrations applied 2026-12-05);
+  - set up a staging project, and stop using the production database from localhost;
   - revoke the unused credentials;
   - move Vercel to Pro;
   - choose an email provider.

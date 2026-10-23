@@ -11,6 +11,8 @@ Read this file before changing anything. Humans are welcome to follow it too.
 | The planned design (**proposed, not built**) | `docs/architecture/TARGET-ARCHITECTURE.md` |
 | How scores are computed (rubric v2) | `docs/architecture/SCORING-ENGINE.md` |
 | The global Ari panel, page context, form actions | `docs/architecture/AGENTIC-UI.md` |
+| Database: local QA stack, staging, production, migration history | `docs/architecture/DATABASE-ENVIRONMENTS.md` |
+| Open QA items | `docs/qa/QA-BACKLOG.md` |
 | The three product pillars | `docs/product/PRODUCT-PILLARS.md` |
 | Ari Agent: product and architecture | `docs/product/ARI-AGENT.md`, `docs/architecture/AGENT-ARCHITECTURE.md` |
 | What phase we are in and what comes next | `docs/roadmap/ROADMAP.md`, `docs/phases/` |
@@ -64,7 +66,10 @@ CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and build on every pu
     - The message history is append-only. Never edit or trim saved assistant content.
     - Page context from the browser is untrusted: parse it (`parsePageContext`) and verify it against the user's data (`verifyPageContext`) before use; form values are allowlisted and fenced.
     - Form help is proposal-only (`lib/agent/actions.ts`): new forms are added to the registry with allowlisted fields and caps. The agent never submits a form or touches arbitrary DOM.
-15. **Rate limits for AI work fail closed:** call `rateLimit`/`rateLimitAll` with `{ failClosed: true }` and return 503 on `storeUnavailable`.
+15. **Rate limits for AI work fail closed:** call `rateLimit`/`rateLimitAll` with `{ failClosed: true }` and return 503 on `storeUnavailable`. Count a daily quota only for work that will run (after ownership and busy checks).
+16. **Scoring versions everywhere:** any average, ranking, delta or trend over scans uses only scans with the same `scoring_version` (`scoresComparable`); otherwise show each score with its version and say they are not directly comparable. Agent tools and cards carry `scoringVersion`.
+17. **Development data:** test against the local QA stack (`bash scripts/localdb/setup.sh`), never the production database. Analytics never load outside production (`lib/analyticsConfig.ts`).
+18. **Agent replies** render through the one shared Markdown renderer (no raw HTML, safe links only), used by both `/agent` and the side panel.
 
 ## 4. Definition of done (every task, every phase)
 

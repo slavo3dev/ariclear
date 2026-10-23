@@ -35,6 +35,7 @@ import {
 	type UserScope,
 } from './services/scans';
 import { getWorkspace } from './services/workspace';
+import { getPortfolio } from './services/portfolio';
 
 export type ToolOutput = {
 	/** What the model receives (as JSON, fenced as untrusted data). */
@@ -131,6 +132,20 @@ export const TOOLS: AgentTool[] = [
 		run: async (scope) => ({ data: await getWorkspace(scope) }),
 	},
 	{
+		name: 'get_portfolio',
+		label: 'Looking at all your websites',
+		description:
+			'Every website in the account with its latest scan: date, scoring version, Human Understanding, AI Understanding, technical and overall scores, and open issues. Use it for questions about all websites (which needs most work, an overview). It shows the user a table. If mixedVersions is true the scores are not directly comparable: do not rank or average them.',
+		inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+		run: async (scope) => {
+			const p = await getPortfolio(scope);
+			return {
+				data: { mixedVersions: p.card.mixedVersions, note: p.note, legacyDomains: p.legacyDomains, sites: p.card.sites },
+				cards: p.card.sites.length ? [p.card] : undefined,
+			};
+		},
+	},
+	{
 		name: 'get_latest_scan',
 		label: 'Reading your latest scan',
 		description:
@@ -160,6 +175,7 @@ export const TOOLS: AgentTool[] = [
 						human: s.human,
 						ai: s.ai,
 						technical: s.technical,
+						scoringVersion: s.scoringVersion,
 					},
 				],
 			};
@@ -222,13 +238,14 @@ export const TOOLS: AgentTool[] = [
 							{
 								kind: 'scan_history',
 								domain: domain ? normalizeDomain(domain) : null,
-								scans: scans.map(({ scanId, domain: d, createdAt, overall, human, ai }) => ({
+								scans: scans.map(({ scanId, domain: d, createdAt, overall, human, ai, scoringVersion }) => ({
 									scanId,
 									domain: d,
 									createdAt,
 									overall,
 									human,
 									ai,
+									scoringVersion,
 								})),
 							},
 						]

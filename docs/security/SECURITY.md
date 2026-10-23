@@ -1,6 +1,6 @@
 # Security
 
-**Status as of Phase 02.2 (2026-12-05; Phase 01 merged, Phase 02 and 02.2 uncommitted on `main`).** Each control below is marked **implemented** (in code, with tests where noted) or **open**. Update this file whenever a finding is fixed or found (see `AGENTS.md`).
+**Status as of Phase 02.3 (2026-12-05).** Phase 01, 02 and 02.2 are on `main` and deployed (commits `f751e8c`, `6614a94`); Phase 02.3 is uncommitted. Each control below is marked **implemented** (in code, with tests where noted) or **open**. Update this file whenever a finding is fixed or found (see `AGENTS.md`).
 
 ## 1. Security model
 
@@ -70,15 +70,31 @@
 | O8 | History trend chart is gated in the UI only; the data is the user's own scans | Low (revenue, not data) | Accepted; revisit with the visibility product |
 | O9 | Brand alignment (Claude Haiku) is open to free accounts (20/day) | Low (cost ≈ $0.002/check) | Product decision |
 | O10 | No error tracking or alerting | Medium (operations) | Phase 03 |
-| O11 | Ari Agent migration `20261204000000_ari_agent.sql` not applied: this **is** the production 503 (PGRST205, confirmed 2026-12-05). Phase 02.2 adds `20261205000000_scoring_v2_and_agent_turns.sql` (also not applied; the agent needs its `turn_started_at` column) | High (availability) | Owner applies both in order, runs their verify queries, then `pnpm agent:doctor` |
+| O11 | The Ari Agent migrations were missing in production (the 503, PGRST205) | — | **Fixed:** the owner applied `20261204000000` and `20261205000000` on 2026-12-05; `pnpm agent:doctor` 16/16 OK. Still to confirm: `record_scan` writes `scoring_version` (query in DATABASE-ENVIRONMENTS.md §4); CLI history repair (§5) |
 | O12 | No retention period for Ari conversations; the privacy page does not mention them yet | Low–medium (privacy) | Owner decides a period; update the privacy page (Anthropic is already listed as a provider) |
 | O13 | Ari Agent was not exercised against the live Claude API in Phase 02 | — | **Done in Phase 02.2** against a local database (8 real turns). Re-check on production after the migrations |
-| O14 | The agent's daily message cap is counted before the conversation ownership check, so a rejected request (404) still uses one message from the daily cap (free default 15/day) | Low (UX) | Owner decides: count only accepted turns |
+| O14 | The agent's daily message cap counted rejected requests (404/409) | — | **Fixed in Phase 02.3:** the daily quota is counted only for a turn that will run (per-minute limit still counts every request), tested. A turn that fails at the provider still counts |
 | O15 | Scoring fixture labels were written by the developer, not independent raters | Low (accuracy claims) | Relabel independently before quoting accuracy publicly |
+| O16 | Local development uses the production database and service-role key | Medium (privacy) | Use the local QA stack or a staging project (DATABASE-ENVIRONMENTS.md) |
+
+## 2c. Phase 02.3 review (2026-12-05)
+
+| Item | Finding | Status |
+|---|---|---|
+| Unexpected commit `f751e8c` | Authored and committed by the owner's git identity (`slavo3dev`), with back-dated author and committer dates (2026-10-07, also in the reflog), pushed to `origin/main` and **auto-deployed to Production by Vercel at 17:30 UTC on 2026-12-05**, while Phase 02.2 was still being written. `6614a94` ("Update phase 2") followed and was deployed at 17:39 UTC. Neither commit was made by an agent (no `git commit` in either agent's log). Production therefore ran in-progress code for about 9 minutes | **explained**; recommend: push to a branch and merge by PR (CI runs), and do not back-date commits (it hides when code reached production) |
+| Deployment history | Production deploys (GitHub deployments API): `bc745fc`, `2f2fca4`, `f64a758` (Nov 17), `b48a2b1` (Dec 3, PR #11), `5af19ee` (Dec 3), `f751e8c`, `6614a94` (Dec 5). Every push to `main` deploys | recorded |
+| Local development against production | `.env` points localhost at the production Supabase project with the service-role key, so local testing reads and writes real customer data | **open (O16):** use the local QA stack (`scripts/localdb/setup.sh`) or a staging project; keep production keys off laptops where possible |
+| Analytics from development | `NEXT_PUBLIC_GA_ID` in `.env` made `pnpm dev` send events to the production GA property | **fixed:** GA loads only in production builds on Vercel production (or outside Vercel), never on a local host (`lib/analyticsConfig.ts`, tested) |
+| Consent | No consent configuration exists (no banner, no Consent Mode) | **open (O7)**, unchanged; Phase 03 |
+| Sessions left by QA | The local QA Chrome profile (signed in as local test users only) and `local.env.sh` (local demo keys) are in the session scratchpad; no production session or key was copied there | low; deleted when the scratchpad is cleared |
+| Rate limits | All AI endpoints fail closed (unchanged) | controlled |
+| Conversation persistence, ownership and cross-site context | Covered by tests (`tests/api/agent.test.ts`: 404 on foreign conversations for GET/POST/PATCH/DELETE, nothing saved; `tests/unit/agent-context.test.ts`: foreign scan, issue or domain dropped) and the Phase 02.2 live check | verified |
 
 ## 4. Credentials to revoke (owner action)
 
 These exist in the local `.env` (not committed; `.env*` is gitignored and absent from git history) but **no code uses them** after Phase 01. Revoke or rotate them at the provider, then remove them from `.env` and from Vercel. Agents must not delete them.
+
+**Checked 2026-12-05 (names only):** all of them are still in the local `.env`, and `google-tts-credentials.json` is still on disk (gitignored). None has been revoked yet.
 
 | Variable / file | Used by | Action |
 |---|---|---|

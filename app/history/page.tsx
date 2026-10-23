@@ -36,7 +36,9 @@ type Scan = {
 
 type Stats = {
   totalScans: number;
-  averageScore: number;
+  /** Current scoring method only (lib/scans/stats); null when there are no such scans. */
+  averageScore: number | null;
+  averageBasis?: { scoringVersion: number; scans: number; excludedOlderMethod: number };
   uniqueDomains: number;
   totalIssues: number;
   recentScans: number;
@@ -312,14 +314,26 @@ export default function HistoryPage() {
           {stats && (
             <div className="mb-8 grid gap-4 grid-cols-2 md:grid-cols-4">
               {[
-                { label: 'Total Scans', value: stats.totalScans },
-                { label: 'Average Score', value: stats.averageScore },
-                { label: 'Domains Tracked', value: stats.uniqueDomains },
-                { label: 'Issues Found', value: stats.totalIssues },
-              ].map(({ label, value }) => (
+                { label: 'Total Scans', value: stats.totalScans, note: null },
+                {
+                  label: 'Average Score',
+                  value: stats.averageScore ?? '—',
+                  // Only current-method scans are averaged: scores of different
+                  // scoring methods are not comparable.
+                  note:
+                    stats.averageScore === null
+                      ? 'No scans with the current scoring method yet. Run a new scan.'
+                      : stats.averageBasis && stats.averageBasis.excludedOlderMethod > 0
+                        ? `Current method only (${stats.averageBasis.scans} scan${stats.averageBasis.scans === 1 ? '' : 's'}); ${stats.averageBasis.excludedOlderMethod} older-method scan${stats.averageBasis.excludedOlderMethod === 1 ? '' : 's'} not included.`
+                        : null,
+                },
+                { label: 'Domains Tracked', value: stats.uniqueDomains, note: null },
+                { label: 'Issues Found', value: stats.totalIssues, note: null },
+              ].map(({ label, value, note }) => (
                 <div key={label} className="rounded-2xl border border-choco-100 bg-white p-4 shadow-soft">
                   <p className="text-xs font-medium uppercase tracking-[0.12em] text-choco-600">{label}</p>
                   <p className="mt-2 text-2xl font-semibold text-choco-900">{value}</p>
+                  {note && <p className="mt-1 text-[11px] leading-snug text-choco-500">{note}</p>}
                 </div>
               ))}
             </div>

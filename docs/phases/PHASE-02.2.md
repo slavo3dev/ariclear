@@ -1,6 +1,6 @@
 # Phase 02.2: QA remediation and contextual agentic experience — completion report
 
-**Status:** in review. The work is on `main`: most of it is in commit `f751e8c` ("Fixing"), made by the owner, and the rest is uncommitted. Nothing was deployed, and no migration was applied to production.
+**Status:** **closed** (see "Closure" at the end). Committed by the owner in `f751e8c` and `6614a94`, which were deployed to production on 2026-12-05.
 **Date:** 2026-12-05.
 **Brief:** the owner's "Phase 02.2" addendum, written after the manual QA ([MANUAL-QA-2026-12-05.md](../qa/MANUAL-QA-2026-12-05.md)).
 
@@ -152,3 +152,16 @@ Details: [SECURITY.md §2b](../security/SECURITY.md).
 ## Not done (by design)
 
 No Phase 03 work, no AI Visibility, no MCP, no second chatbot backend, no subscription changes, no destructive migrations, no deploy.
+
+## Closure (2026-12-05, recorded in Phase 02.3)
+
+- **Commits and deploys:** the owner committed the work as `f751e8c` ("Fixing") and `6614a94` ("Update phase 2"). Both were pushed to `main` and auto-deployed to Production by Vercel at 17:30 and 17:39 UTC. The first was pushed while this phase was still being written. See SECURITY.md §2c.
+- **Migrations:** the owner applied `20261204000000` and `20261205000000`. `pnpm agent:doctor` against production: 16 of 16 OK. The 503 is resolved, and Ari answers in the owner's flow.
+- **Still open from this phase:**
+  - confirm that `record_scan` writes `scoring_version` (DATABASE-ENVIRONMENTS.md §4);
+  - repair the CLI migration history (§5).
+- **Open items above, now resolved in Phase 02.3:**
+  - O14: rejected requests no longer use the daily cap;
+  - the History average uses current-method scans only.
+
+  The rest stays open and is tracked in [QA-BACKLOG.md](../qa/QA-BACKLOG.md).

@@ -167,3 +167,37 @@ export function validateProposal(raw: unknown): { ok: true; proposal: FormAction
 		proposal: { type: p.type, target: p.target as FormTarget, fields: f.fields, requiresConfirmation: true },
 	};
 }
+
+/** What a page registers for a form (see useAriForm); only these two calls are used. */
+export type FormValuesAdapter = {
+	getValues(): Record<string, string>;
+	setValues(values: Record<string, string>): void;
+};
+
+export type ApplyResult =
+	| { status: 'needs_confirm'; fields: string[] }
+	| { status: 'applied'; previous: Record<string, string> };
+
+/**
+ * Apply validated proposal values to a registered form (after the user's
+ * click). If that would replace text the user typed, nothing changes until
+ * they confirm (`force`). Returns the previous values of the proposed fields
+ * only, so Undo never touches fields Ari did not change.
+ */
+export function applyFormProposal(
+	adapter: FormValuesAdapter,
+	fields: Record<string, string>,
+	force: boolean,
+): ApplyResult {
+	const before = adapter.getValues();
+	const replaced = overwrites(before, fields);
+	if (replaced.length > 0 && !force) return { status: 'needs_confirm', fields: replaced };
+	const previous = Object.fromEntries(Object.keys(fields).map((k) => [k, before[k] ?? '']));
+	adapter.setValues(fields);
+	return { status: 'applied', previous };
+}
+
+/** Undo: put back the previous values of the fields that were applied. */
+export function undoFormProposal(adapter: FormValuesAdapter, previous: Record<string, string>): void {
+	adapter.setValues(previous);
+}

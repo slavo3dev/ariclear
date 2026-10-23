@@ -1,6 +1,7 @@
 import { supabaseAriClearServer } from '@/lib/supabase/auth/server';
 import { NextResponse } from 'next/server';
 import { createLogger, errorCode } from '@/lib/logger';
+import { scanStats } from '@/lib/scans/stats';
 
 const log = createLogger('scans/stats');
 
@@ -36,47 +37,7 @@ export async function GET() {
 			);
 		}
 
-		// Calculate statistics
-		const totalScans = scans.length;
-		const averageScore =
-			totalScans > 0
-				? Math.round(
-						scans.reduce((acc, s) => acc + s.overall_score, 0) /
-							totalScans,
-					)
-				: 0;
-		const uniqueDomains = new Set(scans.map((s) => s.domain)).size;
-		const totalIssues = scans.reduce(
-			(acc, s) => acc + (s.issues?.length || 0),
-			0,
-		);
-
-		// Recent scans (last 7 days)
-		const weekAgo = new Date();
-		weekAgo.setDate(weekAgo.getDate() - 7);
-		const recentScans = scans.filter(
-			(s) => new Date(s.created_at) > weekAgo,
-		).length;
-
-		// Score distribution
-		const scoreDistribution = {
-			excellent: scans.filter((s) => s.overall_score >= 90).length,
-			good: scans.filter(
-				(s) => s.overall_score >= 70 && s.overall_score < 90,
-			).length,
-			needsImprovement: scans.filter((s) => s.overall_score < 70).length,
-		};
-
-		return NextResponse.json({
-			stats: {
-				totalScans,
-				averageScore,
-				uniqueDomains,
-				totalIssues,
-				recentScans,
-				scoreDistribution,
-			},
-		});
+		return NextResponse.json({ stats: scanStats(scans) });
 	} catch (error) {
 		log.error('failed', { code: errorCode(error) });
 		return NextResponse.json(

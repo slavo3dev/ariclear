@@ -9,6 +9,7 @@
 
 import { getEntitlements } from '@/lib/entitlements.server';
 import { getTierLabel } from '@/lib/plans';
+import { LEGACY_SCORING_VERSION } from '@/lib/scoring/types';
 import { listScans, ServiceError, type ScanListItem, type UserScope } from './scans';
 
 export type Workspace = {
@@ -79,8 +80,14 @@ export function workspaceSummary(w: Workspace): string {
 			const s = site.latestScan;
 			lines.push(
 				s
-					? `- ${site.domain}: scan ${s.scanId} on ${s.createdAt.slice(0, 10)}, overall ${s.overall}, human ${s.human}, AI ${s.ai}`
+					? `- ${site.domain}: scan ${s.scanId} on ${s.createdAt.slice(0, 10)}, scoring v${s.scoringVersion}${s.scoringVersion === LEGACY_SCORING_VERSION ? ' (legacy)' : ''}, overall ${s.overall}, human ${s.human}, AI ${s.ai}`
 					: `- ${site.domain}: no saved scan`,
+			);
+		}
+		const versions = new Set(w.websites.flatMap((x) => (x.latestScan ? [x.latestScan.scoringVersion] : [])));
+		if (versions.size > 1) {
+			lines.push(
+				'Note: these latest scans use different scoring methods. Their scores are not directly comparable: do not rank or average them; suggest a new scan for legacy sites.',
 			);
 		}
 	}

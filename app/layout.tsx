@@ -3,6 +3,7 @@ import "./globals.css";
 import { PreorderProvider, AuthProvider, AriAssistantProvider, AriPanel } from "@ariclear/components";
 import { Toaster } from "react-hot-toast";
 import { GoogleAnalytics } from "@next/third-parties/google";
+import { analyticsId, localOptOutScript } from "@/lib/analyticsConfig";
 import {
   SITE_DESCRIPTION,
   SITE_NAME,
@@ -46,7 +47,13 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const gaId = process.env.NEXT_PUBLIC_GA_ID;
+  // Production only: never in development, Vercel previews or on localhost
+  // (lib/analyticsConfig).
+  const gaId = analyticsId({
+    gaId: process.env.NEXT_PUBLIC_GA_ID,
+    nodeEnv: process.env.NODE_ENV,
+    vercelEnv: process.env.VERCEL_ENV,
+  });
 
   return (
     <html lang="en">
@@ -79,8 +86,12 @@ export default function RootLayout({
           </PreorderProvider>
         </AuthProvider>
         {gaId ? (
-          // NEXT_PUBLIC_GA_DEBUG=1 sends events to GA's DebugView (testing only).
-          <GoogleAnalytics gaId={gaId} debugMode={process.env.NEXT_PUBLIC_GA_DEBUG === "1"} />
+          <>
+            {/* Runs before GA: opts out on a local host. Fixed text, validated id. */}
+            <script dangerouslySetInnerHTML={{ __html: localOptOutScript(gaId) }} />
+            {/* NEXT_PUBLIC_GA_DEBUG=1 sends events to GA's DebugView (testing only). */}
+            <GoogleAnalytics gaId={gaId} debugMode={process.env.NEXT_PUBLIC_GA_DEBUG === "1"} />
+          </>
         ) : null}
       </body>
     </html>

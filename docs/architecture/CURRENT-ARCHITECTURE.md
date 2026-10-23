@@ -1,6 +1,6 @@
 # Current architecture (IMPLEMENTED)
 
-This document describes **only what exists in the code** on `main` including the uncommitted Phase 02 and Phase 02.2 work (2026-12-05). Planned work is in [TARGET-ARCHITECTURE.md](TARGET-ARCHITECTURE.md) and is labelled **PROPOSED** there. Keep this file in sync with the code (see `AGENTS.md`).
+This document describes **only what exists in the code** on `main` (Phase 02.2 committed and deployed) plus the uncommitted Phase 02.3 work (2026-12-05). Planned work is in [TARGET-ARCHITECTURE.md](TARGET-ARCHITECTURE.md) and is labelled **PROPOSED** there. Keep this file in sync with the code (see `AGENTS.md`).
 
 ## 1. Overview
 
@@ -45,6 +45,10 @@ Next.js 16.0.7 (App Router; `proxy.ts` = middleware), React 19.2, TypeScript 5, 
 | `lib/email/` | Score digest and unsubscribe (no provider connected) |
 | `lib/report/` | `canonical.ts` (one report model for the scan page, PDF, agent and history), `pdf.ts` + `pdfLayout.ts` (PDF built in the browser, measured pagination), `liveTechnical.ts` |
 | `lib/analytics.ts` | GA4 events (browser) |
+| `lib/analyticsConfig.ts` | When GA loads: production builds on the production host only (never dev, previews or localhost) |
+| `lib/api/sharedGet.ts` | Browser: identical GETs made at the same moment share one request (e.g. `/api/subscription`) |
+| `lib/scans/stats.ts` | `/history` statistics (the average uses current-method scans only) and the summary column list |
+| `scripts/localdb/` | Isolated local QA database from the baseline plus migrations ([DATABASE-ENVIRONMENTS.md](DATABASE-ENVIRONMENTS.md)) |
 | `supabase/baseline/` | Read-only snapshot of the live `public` schema |
 | `supabase/migrations/` | Schema changes, applied by hand |
 | `tests/` | Vitest: `unit/`, `api/` (route handlers with mocked services) |
@@ -82,13 +86,13 @@ Next.js 16.0.7 (App Router; `proxy.ts` = middleware), React 19.2, TypeScript 5, 
 | `POST /api/auth/update-password` | session | 5/h per user, 10/h per IP | validated; generic errors |
 | `GET /api/auth/confirm` | public | — | redirects to `next` or `/auth-error` |
 | `GET /api/auth/user`, `POST /api/auth/logout` | cookie | — | |
-| `GET /api/scans`, `/api/scans/limit`, `/api/scans/stats` | session | — | RLS |
+| `GET /api/scans`, `/api/scans/limit`, `/api/scans/stats` | session | — | RLS. `GET /api/scans?view=summary` returns only scores, dates, issues and checklist (dashboard, brand page). `stats.averageScore` covers current-method scans only (`null` if none) with `averageBasis` |
 | `GET/PATCH/DELETE /api/scans/[id]` | owner | — | PATCH = checklist |
 | `GET /api/scans/[id]/report` | owner + `pdf` | — | returns `{report}` (canonical model) with live technical checks attached when they finish in ~8 s |
 | `GET /api/scans/[id]/technical` | owner + `technicalChecks` | 10/min | |
 | `POST /api/scans/[id]/rewrite-test` | owner + `rewriteTest` | 6/min, 60/day; fail closed | |
 | `POST /api/brand-awareness/analyze` | session | 5/min, `AI_BRAND_CHECKS_PER_DAY`/day; fail closed | |
-| `POST /api/agent/chat` | session | 10/min; per day `AI_AGENT_MESSAGES_PER_DAY_FREE` (15) or `_PAID` (100); 40 tool calls/min | streams NDJSON; conversation must be the user's; optional `context` (page context, verified on the server); 409 `busy` while a turn runs; limits fail closed; outside production a 503 caused by a missing table adds a `hint` naming the migrations; maxDuration 300 |
+| `POST /api/agent/chat` | session | 10/min (every request); per day `AI_AGENT_MESSAGES_PER_DAY_FREE` (15) or `_PAID` (100), counted only for turns that run (not for 404/409); 40 tool calls/min | streams NDJSON; conversation must be the user's; optional `context` (page context, verified on the server); 409 `busy` while a turn runs; limits fail closed; outside production a 503 caused by a missing table adds a `hint` naming the migrations; maxDuration 300 |
 | `GET /api/agent/conversations` | session | 60/min | own conversations |
 | `GET/PATCH/DELETE /api/agent/conversations/[id]` | owner | 60/min | open, rename, delete (the page asks to confirm) |
 | `POST /api/billing/checkout` | session | 5/min | |
@@ -118,7 +122,7 @@ Full design: [AGENT-ARCHITECTURE.md](AGENT-ARCHITECTURE.md). In short:
 1. `POST /api/agent/chat` checks the session, validates the message, applies the per-minute and per-day caps (by plan) and checks that the conversation belongs to the user.
 2. A turn lock (`turn_started_at`) stops a second concurrent turn (409). The page context sent by the browser is parsed against a closed schema and verified against the user's own data; the user message is saved with a context block (plan, websites, latest scans, the verified page context and fenced form values).
 3. The orchestrator calls Claude (`ANTHROPIC_AGENT_MODEL`, default `claude-opus-5-5`, effort medium, server-side refusal fallback, prompt caching) and streams the text.
-4. Tool calls go through the executor: the tool must exist, the input is validated against its schema, a rate limit applies, and the tool reads with the user's own Supabase client plus a `user_id` filter. Tools: business overview, latest scan, human understanding, AI understanding, scan history, recommendations, `get_issue`, `get_plan_options`, `open_report`, and the proposals `propose_scan`, `propose_scan_url_fill`, `propose_rewrite_fill`, `propose_brand_fill`.
+4. Tool calls go through the executor: the tool must exist, the input is validated against its schema, a rate limit applies, and the tool reads with the user's own Supabase client plus a `user_id` filter. Tools: business overview, portfolio (`get_portfolio`: every site's latest scan with scoring version, scores and open issues; flags mixed versions), latest scan, human understanding, AI understanding, scan history, recommendations, `get_issue`, `get_plan_options`, `open_report`, and the proposals `propose_scan`, `propose_scan_url_fill`, `propose_rewrite_fill`, `propose_brand_fill`.
 5. Tool results are capped at 12,000 characters and fenced as untrusted data; up to `AI_AGENT_MAX_STEPS` (6) model calls per message, the last one without tools.
 6. The turn (provider-native blocks for replay + provider-independent display parts) is appended to `agent_messages`.
 
@@ -139,7 +143,7 @@ The source of truth is `supabase/baseline/20261203_live_public_schema.sql`, a li
 | `plan_requests` | leads | none |
 | `rate_limits` | rate-limit fallback | none |
 | `admin_users`, `questions`, `comments`, `video_jobs` | legacy, unused by code | see SECURITY.md |
-| `agent_conversations`, `agent_messages` | Ari Agent history (**pending migration** `20261204000000_ari_agent.sql`, **not applied**: this is the production 503; `turn_started_at` and cache token columns come from `20261205000000`) | SELECT own; writes by the server only |
+| `agent_conversations`, `agent_messages` | Ari Agent history (migration `20261204000000`; `turn_started_at` and cache token columns from `20261205000000`) | SELECT own; writes by the server only |
 
 **SECURITY DEFINER functions** (callable by `service_role` only): `record_scan`, `claim_scan`, `apply_purchase`, `revoke_purchase`, `rate_limit_hit`, `due_rescans`.
 
@@ -147,8 +151,7 @@ The source of truth is `supabase/baseline/20261203_live_public_schema.sql`, a li
 - `handle_new_user` creates the free subscription row for each new user.
 - Deleting a site's last scan removes the site.
 
-**Latest applied migration:** `20261203000000_least_privilege.sql` (applied by the owner on 2026-12-03).
-**Pending (apply in order):** `20261204000000_ari_agent.sql` (Ari Agent tables), then `20261205000000_scoring_v2_and_agent_turns.sql` (`scans.scoring_version`, `scans.analysis`, `record_scan` update, agent turn lock and cache token columns). Both additive and **not applied**.
+**Latest applied migrations:** `20261204000000_ari_agent.sql` and `20261205000000_scoring_v2_and_agent_turns.sql` (applied by the owner on 2026-12-05; verified with `pnpm agent:doctor`; `record_scan` check and CLI history repair pending, see [DATABASE-ENVIRONMENTS.md](DATABASE-ENVIRONMENTS.md)).
 
 ## 8. Plans (`lib/entitlements.ts`)
 

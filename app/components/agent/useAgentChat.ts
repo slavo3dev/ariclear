@@ -195,11 +195,21 @@ export function useAgentChat(opts: { onActiveChange?: (id: string | null) => voi
 			} finally {
 				setStreaming(false);
 				abortRef.current = null;
-				if (turnId) post({ type: 'turn_end', conversationId: turnId });
-				void loadConversations();
+				if (turnId) {
+					post({ type: 'turn_end', conversationId: turnId });
+					// Move the conversation to the top locally instead of
+					// re-fetching the list (its title is set when it is created
+					// and arrives in the `conversation` event). Other tabs reload
+					// their list from the turn_end message.
+					const at = new Date().toISOString();
+					setConversations((list) => {
+						const hit = list.find((c) => c.id === turnId);
+						return hit ? [{ ...hit, updatedAt: at }, ...list.filter((c) => c.id !== turnId)] : list;
+					});
+				}
 			}
 		},
-		[streaming, loadConversations, post, setActiveId],
+		[streaming, post, setActiveId],
 	);
 
 	const stop = useCallback(() => abortRef.current?.abort(), []);

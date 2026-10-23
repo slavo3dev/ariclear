@@ -177,3 +177,62 @@ describe('toolResultText', () => {
 		expect(toolResultText({ ok: false, error: 'nope' })).toBe('{"error":"nope"}');
 	});
 });
+
+describe('scoring versions and the portfolio (Phase 02.3)', () => {
+	const V2 = '44444444-4444-4444-8444-444444444444';
+	function mixedScope() {
+		const db = fakeDb({
+			scans: [
+				// example.com: latest scan is legacy (v1), 1 open issue (issue-0 is done, issue-1 is not).
+				scanRow({
+					id: MINE,
+					user_id: userId,
+					issues: [
+						{ id: 'issue-0', issue: 'A', whyItHurts: 'x', fix: 'y' },
+						{ id: 'issue-1', issue: 'B', whyItHurts: 'x', fix: 'y' },
+					],
+				}),
+				// second.com: latest scan is v2.
+				scanRow({ id: V2, user_id: userId, domain: 'second.com', url: 'https://second.com/', scoring_version: 2, overall_score: 81, created_at: '2026-12-04T10:00:00.000Z' }),
+				scanRow({ id: THEIRS, user_id: 'someone-else', domain: 'other.com' }),
+			],
+		});
+		return { userId, db: db as never };
+	}
+
+	it('get_portfolio lists every site with its latest scan, version and open issues, and flags mixed versions', async () => {
+		const r = await executeTool(mixedScope(), 'get_portfolio', {});
+		expect(r.ok).toBe(true);
+		if (!r.ok) return;
+		const card = r.cards![0] as import('@/lib/agent/types').PortfolioCard;
+		expect(card.kind).toBe('portfolio');
+		expect(card.mixedVersions).toBe(true);
+		expect(card.sites.map((s) => s.domain).sort()).toEqual(['example.com', 'second.com']);
+		const legacy = card.sites.find((s) => s.domain === 'example.com')!;
+		expect(legacy).toMatchObject({ scanId: MINE, scoringVersion: 1, overall: 58, openIssues: 1 });
+		expect(card.sites.find((s) => s.domain === 'second.com')).toMatchObject({ scoringVersion: 2, overall: 81 });
+		// Nothing from another account; no ranking or average in the data.
+		expect(JSON.stringify(r)).not.toContain('other.com');
+		const data = r.data as { note: string; legacyDomains: string[] };
+		expect(data.note).toMatch(/not directly comparable/);
+		expect(data.legacyDomains).toEqual(['example.com']);
+		expect(Object.keys(data)).not.toContain('ranking');
+		expect(Object.keys(data)).not.toContain('average');
+	});
+
+	it('scan cards carry the scoring version', async () => {
+		const latest = await executeTool(mixedScope(), 'get_latest_scan', {});
+		expect(latest.ok && (latest.cards![0] as { scoringVersion?: number }).scoringVersion).toBe(2);
+		const hist = await executeTool(mixedScope(), 'get_scan_history', {});
+		const scans = hist.ok ? (hist.cards![0] as import('@/lib/agent/types').ScanHistoryCard).scans : [];
+		expect(scans.map((s) => s.scoringVersion)).toEqual([2, 1]);
+	});
+
+	it('the context block names each version and warns when they differ', async () => {
+		const { getWorkspace, workspaceSummary } = await import('@/lib/agent/services/workspace');
+		const text = workspaceSummary(await getWorkspace(mixedScope()));
+		expect(text).toContain('scoring v1 (legacy)');
+		expect(text).toContain('scoring v2');
+		expect(text).toMatch(/not directly comparable/);
+	});
+});
