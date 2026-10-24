@@ -57,7 +57,13 @@ The rubric is defined in `lib/scoring/rubric.ts` (`RUBRIC`). The prompt shows th
 - **Measured criterion:** the sum of the sub-points.
   - If a fact **could not be checked**, it neither costs nor earns points. Example: robots.txt timed out, status `unknown`. The criterion is scaled to the known sub-points, and the note says "could not check".
   - Unknown is never reported as missing.
-- **Pillar score** = rounded sum of earned points. Overall = `overallScore(human, ai)`.
+- **Criterion points** are rounded to one decimal (`round1`), e.g. 25 × 3/4 = 18.75 → 18.8.
+- **Pillar score** = the sum of the criterion points, rounded to a whole number and clamped to 0–100 (`clampScore`).
+- **Overall** = `overallScore(human, ai)` = the mean of the two **rounded** pillar scores, rounded half up. Example (ariclear.com, 2026-12-11): (74 + 87) / 2 = 80.5 → **81**. The report and PDF print this formula (`scoreMath` in `lib/report/canonical.ts`), so the number can be checked by hand.
+- **Explanations of lost points** (since 2026-12-11; BUG-020, BUG-025):
+  - measured criteria store every sub-check (`checks: {label, points, got}`, `got: null` = could not check, not counted), a `gap` ("Business details (address, phone, hours): 0 of 3") and a `fix` from `SUB_FIX`;
+  - model criteria store the model's `gap` (what is missing for the next rating) and `fix` (how to earn it); the prompt requires both below a rating of 4;
+  - older v2 rows: sub-checks are read back from the evidence lines (`criterionChecks`), gap and fix are derived; model criteria show their note and say that no further reason was recorded.
 - **Technical readiness** = impact-weighted share of passed checks (`technicalScore`). Checks with status `unknown` are excluded and shown as "Could not check".
 
 ## 4. Evidence pipeline
@@ -81,12 +87,18 @@ fetchPageResult(url)                     one fetch via safeFetch (SSRF guard)
           - a finding whose quote is not on the page → quote removed, confidence 'inferred'
           - "missing X" claims dropped when the page text was truncated
           - "missing keywords" that are on the page are removed
+          - visual claims (size, colour, contrast, placement, "stands out"…) are dropped:
+            the reviewer reads text only (isVisualClaim, lib/analysis/findingRules.ts)
         scorePage() → breakdown + scores
         issues from checks (id `check-<id>`) + model issues (id `m-<category>-<hash>`)
+        + deduction issues (id `gap-<criterion>[-<sub-check>]`): every lost AI Understanding
+          point not already covered by a check issue or an AI model issue (deductionIssues)
         sorted with comparePriority (severity → impact → effort), max 15
 ```
 
-Counts of removed items are stored in `analysis.review.removed` and appear in the eval output.
+Counts of removed items (`unverifiedQuotes`, `absenceClaims`, `keywordsOnPage`, `visualClaims`) are part of `ScanAnalysis.review.removed` and appear in the eval output.
+
+**Sample content is not evidence.** The extractor skips elements marked `data-nosnippet` (as well as `hidden`, `aria-hidden="true"` and inline `display:none`). Sites mark sample reports and demos this way; AriClear's own hero preview card is marked so (BUG-022: its sample finding "Primary CTA is visually weak…" was quoted as evidence about ariclear.com). The prompt also says example or demo content is never evidence.
 
 **Review window:** the first 12,000 characters of page text (`REVIEW_CHARS`). When the text is longer, the report says so and no absence claim is made.
 
@@ -99,14 +111,27 @@ Every v2 issue has:
 - a `category` (one of 14);
 - a `severity` (critical/high/medium/low);
 - `impact` and `effort`;
-- `evidence {quote, sourceUrl, element, confidence, verified}`;
+- `evidence {quote, sourceUrl, element, confidence, verified, kind}`;
 - `source` (`model` | `check`).
 
-Confidence:
+Confidence (changed 2026-12-11, BUG-022):
 
-- `confirmed`: a verified quote, or a measured check;
-- `inferred`: model judgement without a verified quote;
+- `confirmed`: **a measured check only**;
+- `inferred`: an AI judgement, **including findings whose quote was found on the page**. A verified quote proves the words are on the page, not that the model's reading of them is right;
 - `unknown`: could not be checked.
+
+Evidence kind (`EVIDENCE_KINDS`, what backs the finding):
+
+| Kind | Meaning | Label |
+|---|---|---|
+| `page_text` | a quote verified on the page | Quote found on the page |
+| `measurement` | a deterministic check | Measured by a check |
+| `inference` | AI judgement with no verified quote | AI judgement, no quote |
+| `visual` | reserved: needs a screenshot, which scans do not take; never produced | Visual judgement |
+
+Older rows that stored a model finding as `confirmed` are read as `inferred` + `page_text` (`canonicalFromScanRow`), and model findings that make visual claims are flagged `visualClaim` with a caution in the report.
+
+**Completion** (BUG-024): a ticked checklist item is shown as **"Marked done by you"**, never as fixed or verified. Action-plan steps are linked to issues (stored `issueId`, or matched by words, `linkStepToIssue`) and mirror the tick with the same wording.
 
 Model categories: business_clarity, messaging_positioning, value_proposition, content_consistency, trust_credibility, conversion_cta, pricing_clarity, user_experience, business_information.
 
@@ -166,3 +191,37 @@ Live regression site `https://ariclear.com/`, 3 runs: Human 65, AI 87, overall 7
 - Performance (Core Web Vitals) is not measured.
 - AI Visibility is not measured.
 - The fixture labels need independent raters before accuracy numbers carry weight.
+- Criterion relevance does not depend on the business type (see §10). An online-only business cannot earn the "Business details (address, phone, hours)" sub-points and may be rated lower on location. The sub-check fix says so.
+
+## 10. PROPOSED: business-type scoring (scoring v3, not built)
+
+Raised by BUG-021 (2026-12-11): ariclear.com, a SaaS product, lost points because "location is not specified" (business identification, rated 3) and for missing address, phone and hours in JSON-LD (0 of 3). v2 is kept unchanged: changing criteria means a new `SCORING_VERSION`, and scores of different versions are never compared.
+
+Proposed design:
+
+1. **Business type detection** from measured facts first (JSON-LD `@type`, `tel:`/address presence, pricing/plan pages, product schema), then the model as a fallback; the user can correct it on the scan. Stored on the scan with its source.
+2. **Profiles** (`lib/scoring/profiles.ts`): `local_service`, `saas`, `ecommerce`, `publisher`, `professional_service`, `other`. Each profile sets, per criterion and sub-check:
+   - `applies: true | false` (a non-applicable sub-check is excluded and the criterion scaled, like "could not check" today);
+   - an optional weight change, keeping each pillar at 100.
+   Examples: `saas` drops address/hours and the location part of business identification but adds "pricing or plans stated" and "product category named"; `local_service` keeps location, hours and service area.
+3. **Prompt**: the profile's definition of "identified" goes to the reviewer (for SaaS: product, category, audience; not a location).
+4. **Reports** say which profile was used and list excluded criteria as "not applicable to <type>", never as passed.
+5. **Versioning**: profiles ship as `SCORING_VERSION = 3`. History and Ari treat v2 and v3 as not comparable, as for v1 and v2.
+6. **Eval**: label the fixture sites by type and check that type changes move only the criteria the profile changes.
+
+## 11. PROPOSED: issue lifecycle (not built)
+
+Today (since 2026-12-11) an issue has two states: `open` and `marked_done` (the user's tick). Nothing marks it verified. Proposed:
+
+| State | Set by | Meaning |
+|---|---|---|
+| `open` | scan | found by the scan |
+| `marked_done` | user | the user says it is fixed (today's tick) |
+| `verified_resolved` | rescan | a later scan of the same URL no longer finds it (check passes, or no matching issue) |
+| `reopened` | rescan | marked done, but a later scan still finds it |
+| `dismissed` | user | not relevant (e.g. the address check for an online-only business), with a reason |
+
+- Matching across scans uses stable ids: checks by `check-<id>` and `gap-<criterion>-<sub>`; model issues by category plus a similarity match. Model findings can only become `verified_resolved` when the scoring versions match.
+- Storage: an `issue_events` table (scan id, issue id, state, actor, time) instead of the `checklist` jsonb, so history survives rescans. Migration NOT written yet.
+- Monitoring (scheduled rescans) would set `verified_resolved` / `reopened` and email a digest.
+

@@ -133,3 +133,23 @@ See [QA-BACKLOG.md](../qa/QA-BACKLOG.md): B1–B10, and the manual QA checklist 
 ## Not done (by design)
 
 No Phase 03, no AI Visibility, no deploy, no push, no commit.
+
+## Addendum: 2026-12-11 manual QA remediation (BUG-020 to BUG-025)
+
+Scope: focused fixes to the report and the evidence rules. The scoring maths and `SCORING_VERSION` (2) are unchanged; no migration. Details and status: [QA-BACKLOG.md](../qa/QA-BACKLOG.md); design: [SCORING-ENGINE.md](../architecture/SCORING-ENGINE.md) §3–5, §10–11.
+
+**Changed**
+- `lib/scoring/types.ts`, `lib/scoring/rubric.ts`: criteria carry `checks`, `gap`, `fix`; `SUB_FIX` recommendations per measured sub-check. Scores unchanged.
+- `lib/analysis/reportPrompt.ts`: `gap`/`fix` required below a rating of 4; text-only rule (no visual claims); demo content is not evidence; stricter copy rules.
+- `lib/analysis/findingRules.ts` (new): `isVisualClaim`, `copyWarnings`, `linkStepToIssue`.
+- `lib/analysis/scanRow.ts`: model findings are `inferred` with evidence kind; visual claims dropped; `deductionIssues` (`gap-…`) explain every lost AI Understanding point.
+- `lib/analysis/extractPage.ts`: skips `data-nosnippet`; `app/components/section/HeroPreviewCard.tsx` marked `data-nosnippet`.
+- `lib/analysis/taxonomy.ts`: `EVIDENCE_KINDS` and labels; confidence labels "Measured" / "AI judgement" / "Not inspected".
+- `lib/report/canonical.ts`: evidence kinds (older rows normalised), `visualClaim`, issue `status`, `copyWarnings`, `scoreMath`, sub-checks for older rows, action steps linked to issues.
+- `lib/report/pdf.ts`, `app/scan/[id]/ScoreBreakdown.tsx`, `IssuesChecklist.tsx`, `ScanResultsClient.tsx`: every sub-check, points lost and how to earn them, the overall formula, evidence kinds, "Marked done by you — not yet verified", copy note, linked plan steps.
+- `lib/agent/services/scans.ts`, `lib/agent/prompt.ts`: Ari sees evidence kind, gaps and fixes, and is told a tick is not a verified fix.
+- `scripts/eval/run.ts`: reports visual claims dropped.
+
+**Tests:** `tests/unit/finding-rules.test.ts`, `tests/unit/extract-page.test.ts` (new); additions to `scoring.test.ts`, `report-canonical.test.ts`, `report-pdf.test.ts`; `runScan.test.ts` updated (a measured structured-data gap is now an issue).
+
+**Open:** BUG-021 business-type scoring (PROPOSED v3); issue lifecycle with rescan verification (PROPOSED); deduction issues are added to new scans only, not to saved rows.

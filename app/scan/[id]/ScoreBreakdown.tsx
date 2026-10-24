@@ -14,6 +14,7 @@ const pts = (n: number) => String(Math.round(n * 10) / 10);
 
 function Criterion({ c }: { c: CriterionScore }) {
 	const pct = c.available ? Math.round((c.earned / c.available) * 100) : 0;
+	const lost = Math.round((c.available - c.earned) * 10) / 10;
 	return (
 		<li className='rounded-2xl bg-cream-50 p-3 ring-1 ring-choco-100'>
 			<div className='flex items-baseline justify-between gap-3'>
@@ -27,8 +28,9 @@ function Criterion({ c }: { c: CriterionScore }) {
 			</div>
 			<p className='mt-1.5 text-xs text-choco-600'>
 				<span className='mr-1.5 rounded-full bg-white px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-choco-500 ring-1 ring-choco-100'>
-					{c.method === 'deterministic' ? 'Measured' : 'Assessed'}
+					{c.method === 'deterministic' ? 'Measured' : 'AI judgement'}
 				</span>
+				{c.method === 'model' && c.rating !== null && <span className='mr-1'>Rated {c.rating} of 4.</span>}
 				{c.note}
 			</p>
 			{c.method === 'model' && c.evidence.length > 0 && (
@@ -40,8 +42,36 @@ function Criterion({ c }: { c: CriterionScore }) {
 					))}
 				</ul>
 			)}
-			{c.method === 'deterministic' && c.evidence.length > 0 && (
-				<p className='mt-1.5 text-[11px] text-choco-500'>{c.evidence.join(' · ')}</p>
+			{c.method === 'deterministic' && c.checks && c.checks.length > 0 && (
+				<ul className='mt-1.5 space-y-0.5'>
+					{c.checks.map((k) => (
+						<li key={k.label} className='flex justify-between gap-2 text-[11px] text-choco-600'>
+							<span>
+								<span aria-hidden className='mr-1'>
+									{k.got === null ? '–' : k.got >= k.points ? '✓' : '✗'}
+								</span>
+								{k.label}
+							</span>
+							<span className='shrink-0'>
+								{k.got === null ? 'could not check (not counted)' : `${pts(k.got)} / ${pts(k.points)}`}
+							</span>
+						</li>
+					))}
+				</ul>
+			)}
+			{lost > 0 && (c.gap || c.fix) && (
+				<div className='mt-1.5 space-y-0.5 text-[11px] text-choco-700'>
+					{c.gap && (
+						<p>
+							<span className='font-semibold'>Points lost ({pts(lost)}):</span> {c.gap}
+						</p>
+					)}
+					{c.fix && (
+						<p>
+							<span className='font-semibold'>To earn them:</span> {c.fix}
+						</p>
+					)}
+				</div>
 			)}
 		</li>
 	);
@@ -80,6 +110,7 @@ export function ScoreBreakdown({ report }: { report: CanonicalReport }) {
 							</ul>
 						</div>
 					))}
+					<p className='text-[11px] text-choco-500 md:col-span-2'>{report.scoreMath.formula}</p>
 				</div>
 			)}
 			{report.review?.truncated && (

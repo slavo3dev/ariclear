@@ -26,14 +26,14 @@ import type { jsPDF as JsPdfDoc } from 'jspdf';
 import type { CellHookData, UserOptions } from 'jspdf-autotable';
 import {
 	CATEGORY_LABEL,
-	CONFIDENCE_LABEL,
+	EVIDENCE_KIND_LABEL,
 	PILLAR_LABEL,
 	SEVERITY_LABEL,
 	type Severity,
 } from '@/lib/analysis/taxonomy';
 import { SCORE_LABEL, scoreBand, scoreHex } from '@/lib/score';
 import type { CriterionScore } from '@/lib/scoring/types';
-import { issueCounts, type CanonicalReport, type ReportIssue, type StoredCheck } from '@/lib/report/canonical';
+import { criterionChecks, issueCounts, type CanonicalReport, type ReportIssue, type StoredCheck } from '@/lib/report/canonical';
 import {
 	BOTTOM_LIMIT,
 	COLORS,
@@ -225,7 +225,7 @@ function cover(flow: Flow, r: CanonicalReport, now: Date) {
 		`Scoring method: ${r.scoring.label}.${
 			r.scoring.legacy
 				? ' Scores from this method are not directly comparable with scores from the rubric method (v2).'
-				: ' Each score is the sum of rubric points earned; the breakdown is in sections 2 and 3.'
+				: ` Each pillar score is the sum of rubric points earned (criterion points rounded to 0.1, the sum to a whole number); the breakdown is in sections 2 and 3. ${r.scoreMath.formula}.`
 		}`,
 		{ size: 8.5, color: COLORS.muted, after: 5 },
 	);
@@ -284,6 +284,13 @@ function executiveSummary(flow: Flow, r: CanonicalReport) {
 		flow.text('TOP PRIORITIES', { size: 7.5, style: 'bold', color: COLORS.muted, after: 0.6, keepLines: 3 });
 		flow.bullets(top.map((i) => (i.severity ? `${i.title} (${SEVERITY_LABEL[i.severity]})` : i.title)));
 	}
+	const marked = r.issues.filter((i) => i.done).length;
+	if (marked) {
+		flow.text(
+			`${marked} issue${marked === 1 ? ' is' : 's are'} marked done by you. A tick is not verified: the scores and findings above are from the scan, and a new scan will show whether the change is picked up.`,
+			{ size: 8.5, color: COLORS.muted, after: 3 },
+		);
+	}
 	if (r.review?.truncated) {
 		flow.text(
 			`Coverage: the analysis reviewed the first ${r.review.reviewedChars.toLocaleString('en-US')} of ${r.review.totalChars.toLocaleString('en-US')} characters of visible text. Content beyond that was not inspected and is never reported as missing.`,
@@ -310,7 +317,7 @@ async function breakdownTable(flow: Flow, criteria: CriterionScore[] | null, tot
 				pdfText(c.label),
 				c.method === 'deterministic' ? 'Measured check' : 'Assessed with evidence',
 				`${round1(c.earned)} / ${c.available}`,
-				pdfText([c.note, c.evidence.length ? `Evidence: ${c.evidence.slice(0, 2).map((e) => `"${e}"`).join('; ')}` : ''].filter(Boolean).join(' ')),
+				pdfText(criterionWhy(c)),
 			]),
 			['Total', '', `${round1(earned)} / ${available}`, `Score: ${total}/100`],
 		],
@@ -329,6 +336,31 @@ async function breakdownTable(flow: Flow, criteria: CriterionScore[] | null, tot
 }
 
 const round1 = (n: number) => (Math.round(n * 10) / 10).toString();
+
+/** Every sub-check, why points were lost and how to earn them (BUG-025). */
+function criterionWhy(c: CriterionScore): string {
+	const parts: string[] = [];
+	if (c.method === 'deterministic') {
+		const checks = criterionChecks(c);
+		if (checks.length) {
+			parts.push(
+				`Checks: ${checks
+					.map((k) => (k.got === null ? `${k.label}: could not check (not counted)` : `${k.label}: ${round1(k.got)}/${k.points}`))
+					.join('; ')}.`,
+			);
+		} else parts.push(c.note);
+	} else {
+		parts.push(c.rating === null ? c.note : `Rated ${round1(c.rating)} of 4. ${c.note}`);
+		if (c.evidence.length) parts.push(`Evidence: ${c.evidence.map((e) => `"${e}"`).join('; ')}.`);
+	}
+	const lost = Math.round((c.available - c.earned) * 10) / 10;
+	if (lost > 0) {
+		const gap = c.gap?.trim();
+		parts.push(`Points lost (${lost}): ${gap || 'the rating is below the top level; no further reason was recorded for this older scan.'}`);
+		if (c.fix?.trim()) parts.push(`To earn them: ${c.fix.trim()}`);
+	}
+	return parts.join(' ');
+}
 
 async function issueSummaryTable(flow: Flow, issues: ReportIssue[], note: string) {
 	if (!issues.length) {
@@ -366,6 +398,9 @@ async function humanSection(flow: Flow, r: CanonicalReport) {
 		flow.field('Headline', r.copy.headline);
 		flow.field('Subheadline', r.copy.subheadline);
 		flow.field('Call to action', r.copy.cta);
+		if (r.copyWarnings.length) {
+			flow.text(`Note on this copy: ${r.copyWarnings.join(' ')}`, { size: 8.5, color: COLORS.muted, after: 3 });
+		}
 	}
 	flow.heading('Human Understanding issues', 3, 18);
 	if (r.scoring.legacy) {
@@ -404,7 +439,9 @@ async function aiSection(flow: Flow, r: CanonicalReport) {
 		await issueSummaryTable(
 			flow,
 			r.issues.filter((i) => i.pillar === 'ai_understanding'),
-			'No AI Understanding issues were recorded.',
+			r.scores.ai < 100 && r.breakdown
+				? 'No separate AI Understanding issues were recorded for this scan. The points lost, and how to earn them, are listed per criterion in the table above.'
+				: 'No AI Understanding issues were recorded.',
 		);
 	}
 }
@@ -472,7 +509,7 @@ function issueBlock(flow: Flow, issue: ReportIssue, n: number) {
 	if (issue.severity) {
 		x += pill(flow, x, flow.y, SEVERITY_LABEL[issue.severity], SEVERITY_RGB[issue.severity]) + 2;
 	}
-	if (issue.done) x += pill(flow, x, flow.y, 'Done', [21, 128, 61]) + 2;
+	if (issue.done) x += pill(flow, x, flow.y, 'Marked done', [21, 128, 61]) + 2;
 	const tags = [
 		issue.category ? CATEGORY_LABEL[issue.category] : issue.source === 'legacy' ? 'Not categorised (older scan)' : null,
 		issue.pillar ? PILLAR_LABEL[issue.pillar] : null,
@@ -488,12 +525,30 @@ function issueBlock(flow: Flow, issue: ReportIssue, n: number) {
 	}
 
 	const ev = issue.evidence;
-	if (ev && (ev.quote || ev.element)) {
-		const label = `Evidence (${CONFIDENCE_LABEL[ev.confidence]}${ev.verified ? '' : ', not verified on the page'})`;
+	if (ev) {
+		const label =
+			ev.kind === 'page_text'
+				? `Evidence (${EVIDENCE_KIND_LABEL.page_text}; the finding is an AI judgement)`
+				: `Evidence (${EVIDENCE_KIND_LABEL[ev.kind]})`;
 		const parts = [ev.quote ? `"${ev.quote}"` : null, ev.element ? `(${ev.element})` : null].filter(Boolean).join(' ');
-		flow.labelled(label, parts, { indent: 4, size: 9, style: 'italic', color: COLORS.chocoSoft });
-	} else if (ev && ev.confidence !== 'confirmed') {
-		flow.text(CONFIDENCE_LABEL[ev.confidence], { size: 8, color: COLORS.muted, indent: 4, after: 1.5 });
+		if (parts) flow.labelled(label, parts, { indent: 4, size: 9, style: 'italic', color: COLORS.chocoSoft });
+		else flow.text(EVIDENCE_KIND_LABEL[ev.kind], { size: 8, color: COLORS.muted, indent: 4, after: 1.5 });
+	}
+	if (issue.visualClaim) {
+		flow.text('Caution: this finding is about how the page looks, which a text-only scan cannot see. Check it yourself.', {
+			size: 8,
+			color: COLORS.muted,
+			indent: 4,
+			after: 1.5,
+		});
+	}
+	if (issue.done) {
+		flow.text('Marked done by you. Not yet verified: a new scan will show whether the change is picked up.', {
+			size: 8,
+			color: COLORS.muted,
+			indent: 4,
+			after: 1.5,
+		});
 	}
 	if (issue.explanation.trim()) flow.labelled('Why it matters', issue.explanation, { indent: 4 });
 	if (issue.fix.trim()) flow.labelled('How to fix', issue.fix, { indent: 4, labelColor: [21, 101, 52] });
@@ -522,7 +577,10 @@ async function recommendationsSection(flow: Flow, r: CanonicalReport) {
 			const lines = flow.measure(`${i + 1}. ${step.title}`, 10.5, CONTENT_WIDTH, 'bold');
 			flow.ensure(lines.length * lineHeight(10.5) + 2 * lineHeight(9.5) + 4);
 			flow.text(`${i + 1}. ${step.title}`, { size: 10.5, style: 'bold', after: 0.6, keepLines: 99 });
-			flow.text(`Impact: ${step.impact}  |  Effort: ${step.effort}`, { size: 8, color: COLORS.muted, indent: 4, after: 1 });
+			flow.text(
+				`Impact: ${step.impact}  |  Effort: ${step.effort}${step.done ? '  |  Marked done by you (related issue ticked; not yet verified)' : ''}`,
+				{ size: 8, color: COLORS.muted, indent: 4, after: 1 },
+			);
 			flow.text(step.details, { size: 9.5, indent: 4, after: 3 });
 		});
 	}
@@ -543,7 +601,7 @@ async function recommendationsSection(flow: Flow, r: CanonicalReport) {
 		flow.doc.roundedRect(PAGE.left, flow.y, Math.max(3, CONTENT_WIDTH * (done / r.checklist.length)), 3.5, 1.5, 1.5, 'F');
 	}
 	flow.y += 6;
-	flow.text(`${done} of ${r.checklist.length} done (${pct}%). Tick items as you complete them.`, {
+	flow.text(`${done} of ${r.checklist.length} marked done by you (${pct}%). Ticks are yours; a new scan verifies the fix.`, {
 		size: 9,
 		color: COLORS.muted,
 		after: 2,
@@ -551,7 +609,7 @@ async function recommendationsSection(flow: Flow, r: CanonicalReport) {
 	const items = r.checklist;
 	await table(flow, {
 		head: [['', 'Action item', 'Status']],
-		body: items.map((c) => ['', pdfText(c.label), c.checked ? 'Done' : 'Pending']),
+		body: items.map((c) => ['', pdfText(c.label), c.checked ? 'Marked done' : 'Open']),
 		columnStyles: {
 			0: { cellWidth: 9 },
 			2: { cellWidth: 18 },

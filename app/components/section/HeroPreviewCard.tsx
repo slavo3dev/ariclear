@@ -1,7 +1,9 @@
 
 export function HeroPreviewCard() {
+  // Sample report, not a statement about AriClear: data-nosnippet keeps it out
+  // of search snippets and out of AriClear's own scan evidence (BUG-022).
   return (
-    <div className="flex-1">
+    <div className="flex-1" data-nosnippet="">
       <div className="mx-auto max-w-md rounded-2xl bg-choco-900 p-5 text-cream-50 shadow-soft">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">

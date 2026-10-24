@@ -16,7 +16,7 @@ import {
 	type ModelCriterionId,
 	type VerifiedRating,
 } from '@/lib/scoring/rubric';
-import { buildAnalysis, sanitizeAssessment, scanRowFromAnalysis, type ModelAssessment } from '@/lib/analysis/scanRow';
+import { buildAnalysis, sanitizeAssessment, scanRowFromAnalysis, SUB_CHECK, type ModelAssessment } from '@/lib/analysis/scanRow';
 import { MODEL_CATEGORIES } from '@/lib/analysis/taxonomy';
 import { canonicalFromScanRow, scoringVersionOf } from '@/lib/report/canonical';
 import { scoresComparable, SCORING_VERSION } from '@/lib/scoring/types';
@@ -232,7 +232,7 @@ describe('analysis rules', () => {
 		expect(MODEL_CATEGORIES).not.toContain('structured_data');
 	});
 
-	it('confirms only quotes found on the page and removes invented ones', () => {
+	it('verifies quotes found on the page (finding stays an AI judgement) and removes invented ones', () => {
 		const a = analyse(
 			assessment({
 				issues: [
@@ -242,9 +242,14 @@ describe('analysis rules', () => {
 			}),
 		);
 		const hero = a.issues.find((i) => i.issue === 'Generic hero')!;
-		expect(hero.evidence).toMatchObject({ confidence: 'confirmed', verified: true, quote: 'Baked fresh every morning' });
+		expect(hero.evidence).toMatchObject({
+			confidence: 'inferred',
+			verified: true,
+			kind: 'page_text',
+			quote: 'Baked fresh every morning',
+		});
 		const invented = a.issues.find((i) => i.issue === 'Invented')!;
-		expect(invented.evidence).toMatchObject({ confidence: 'inferred', verified: false, quote: null });
+		expect(invented.evidence).toMatchObject({ confidence: 'inferred', verified: false, kind: 'inference', quote: null });
 		expect(a.review.removed.unverifiedQuotes).toBe(1);
 	});
 
@@ -254,6 +259,65 @@ describe('analysis rules', () => {
 		const cut = analyse(text, true);
 		expect(cut.issues.some((i) => i.issue === 'No prices')).toBe(false);
 		expect(cut.review.removed.absenceClaims).toBe(1);
+	});
+
+	it('drops visual claims: the reviewer sees text, not the rendered page (BUG-022)', () => {
+		const a = analyse(
+			assessment({
+				issues: [
+					issue({ title: 'Primary CTA is visually weak compared to other links', category: 'conversion_cta' }),
+					issue({ title: 'Button colour has low contrast', category: 'conversion_cta' }),
+					issue({ title: 'Two competing CTAs: "Order" and "Call us"', category: 'conversion_cta' }),
+				] as never,
+			}),
+		);
+		expect(a.issues.map((i) => i.issue)).not.toContain('Primary CTA is visually weak compared to other links');
+		expect(a.issues.map((i) => i.issue)).not.toContain('Button colour has low contrast');
+		expect(a.issues.map((i) => i.issue)).toContain('Two competing CTAs: "Order" and "Call us"');
+		expect(a.review.removed.visualClaims).toBe(2);
+	});
+
+	it('explains every lost AI Understanding point with an issue and a fix (BUG-020)', () => {
+		const a = analyse(assessment());
+		const gaps = a.issues.filter((i) => i.id.startsWith('gap-'));
+		// Ratings of 2 on the AI model criteria lose points, and no model issue covers the AI pillar.
+		const modelGap = gaps.find((i) => i.id === 'gap-business_identification');
+		expect(modelGap).toMatchObject({ source: 'model', pillar: 'ai_understanding', category: 'business_information' });
+		expect(modelGap!.evidence).toMatchObject({ confidence: 'inferred', kind: 'inference', verified: false });
+		// Every measured gap carries a recommendation and measured evidence, and no
+		// gap duplicates a check issue on the same problem.
+		for (const g of gaps.filter((i) => i.source === 'check')) {
+			expect(g.fix?.length ?? 0).toBeGreaterThan(10);
+			expect(g.evidence).toMatchObject({ confidence: 'confirmed', kind: 'measurement' });
+		}
+		const lostSubs = a.breakdown.ai
+			.filter((c) => c.method === 'deterministic')
+			.flatMap((c) => (c.checks ?? []).filter((k) => k.got !== null && k.got < k.points));
+		expect(lostSubs.length).toBeGreaterThan(0);
+		for (const k of lostSubs) {
+			const byGap = a.issues.some((i) => i.id.startsWith('gap-') && i.issue.includes(k.label));
+			const byCheck = a.issues.some((i) => i.id === `check-${SUB_CHECK[k.label]}`);
+			expect(byGap || byCheck, k.label).toBe(true);
+			expect(byGap && byCheck, `${k.label} reported twice`).toBe(false);
+		}
+	});
+
+	it('does not add a model gap issue when a model issue already covers the AI pillar', () => {
+		const a = analyse(
+			assessment({ issues: [issue({ title: 'Service area unclear', pillar: 'ai_understanding', category: 'business_information' })] as never }),
+		);
+		expect(a.issues.some((i) => i.id === 'gap-business_identification')).toBe(false);
+	});
+
+	it('keeps gap and fix on model criteria, capped in size', () => {
+		const a = sanitizeAssessment({
+			...assessment(),
+			criteria: Object.fromEntries(
+				MODEL_CRITERIA.map((id) => [id, { rating: 2, evidence: [], reason: 'r', gap: 'g'.repeat(900), fix: 'Add the city.' }]),
+			),
+		});
+		expect(a.criteria.business_identification.gap).toHaveLength(600);
+		expect(a.criteria.business_identification.fix).toBe('Add the city.');
 	});
 
 	it('files technical issues from checks with measured evidence, in priority order', () => {

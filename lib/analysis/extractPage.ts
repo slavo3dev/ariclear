@@ -8,6 +8,9 @@
 //     "PricingDocs"),
 //   * hidden elements (hidden, aria-hidden, display:none) are skipped, so
 //     responsive copies of the same heading are not read twice,
+//   * data-nosnippet elements are skipped: the site says the text is not
+//     about the page (sample reports, demos), so it is never used as
+//     evidence (BUG-022: a demo card was quoted as a finding),
 //   * repeated lines are kept once,
 //   * the main content (<main>, when present and substantial) comes first;
 //     navigation labels are listed separately instead of flooding the text.
@@ -44,7 +47,7 @@ const DROP = 'script, style, noscript, svg, img, template, iframe, canvas, video
 
 function isHidden(el: DomNode): boolean {
 	const a = el.attribs ?? {};
-	if ('hidden' in a || a['aria-hidden'] === 'true') return true;
+	if ('hidden' in a || a['aria-hidden'] === 'true' || 'data-nosnippet' in a) return true;
 	const style = (a.style ?? '').replace(/\s+/g, '').toLowerCase();
 	return style.includes('display:none') || style.includes('visibility:hidden');
 }

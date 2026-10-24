@@ -24,6 +24,10 @@ You receive:
 ═══ 1. Rate each criterion 0-4 ═══
 For every criterion below, choose the level whose description fits best, give up to 3 short EXACT quotes from the page that support the rating (copy the words exactly as they appear; no paraphrase), and one sentence of reason.
 A rating of 3 or 4 must be supported by at least one exact quote. If you cannot quote it, the rating is at most 2.
+For every rating below 4, also give:
+- gap: what exactly is missing or unclear on THIS page that keeps it from a 4 (one or two sentences);
+- fix: what to add or change, and where, to earn the missing points (specific to this business; with example wording when it is about copy).
+For a rating of 4, gap and fix are empty strings.
 
 ${rubricForPrompt()}
 
@@ -40,6 +44,8 @@ Report real problems a visitor or an AI would have with THIS page. For each issu
 - fix: exactly what to change and where, with a rewritten example when it is about copy.
 - impact and effort: high, medium or low.
 If the visible text was cut short (the facts say "truncated"), do not report anything as absent: you have not seen the whole page.
+You receive TEXT ONLY. Never judge how the page looks: no claims about size, colour, contrast, font, prominence, placement, layout, images or whether something "stands out". A call to action can be judged only by its wording and by how many competing calls to action the text contains.
+Example or demo content on the page (sample reports, mock-ups, "preview" cards, illustrative scores) describes something else; never quote it as evidence about this business.
 
 ═══ 3. Understanding ═══
 - whatItSeemsLike: what a first-time visitor would guess this business is (may be vague if the page is vague).
@@ -51,7 +57,10 @@ If the visible text was cut short (the facts say "truncated"), do not report any
 - missingKeywords: 5-10 terms real searchers would use for this kind of business that do NOT appear on the page.
 
 ═══ 4. Copy, plan and prompt ═══
-- suggestedHeadline / suggestedSubheadline / suggestedCTA: specific to this business, not templates.
+- suggestedHeadline: says plainly what the business offers and for whom, or the concrete result the customer gets (e.g. "Website reviews that show what visitors and AI misunderstand" rather than "Unlock your website's potential"). A stranger must be able to tell the offering from the headline alone. No buzzwords or empty phrases: unlock, potential, elevate, empower, transform, revolutionize, next level, seamless, cutting-edge, world-class, solutions, supercharge, game-changing.
+- suggestedSubheadline: who it is for, what they get, and one concrete differentiator or proof point taken from the page (never invented numbers or claims).
+- suggestedCTA: a verb plus what the visitor gets (e.g. "Get my free website score"), 2-6 words.
+Judge your own copy against criteria business_clarity, value_proposition and audience_clarity: it should earn a 4 on each.
 - nextSteps: 3-7 steps, quick wins first, each saying WHERE on the page to change WHAT.
 - aiSeoPrompt: a ready-to-paste prompt the owner can give any AI to rewrite their hero section, meta description and headings, including the current content as context.
 
@@ -68,8 +77,8 @@ const level = { type: 'string', enum: [...LEVELS] } as const;
 const criterion = {
 	type: 'object',
 	additionalProperties: false,
-	required: ['rating', 'evidence', 'reason'],
-	properties: { rating: { type: 'integer' }, evidence: strList, reason: str },
+	required: ['rating', 'evidence', 'reason', 'gap', 'fix'],
+	properties: { rating: { type: 'integer' }, evidence: strList, reason: str, gap: str, fix: str },
 } as const;
 
 /** JSON schema of the reviewer output (ModelAssessment). Used by both models. */

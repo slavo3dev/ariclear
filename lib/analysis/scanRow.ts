@@ -14,7 +14,13 @@
 //   * model issues may only use the semantic categories; structured data,
 //     crawler access, technical SEO and accessibility issues come from the
 //     deterministic checks only;
-//   * "missing keywords" that are on the page are removed.
+//   * "missing keywords" that are on the page are removed;
+//   * a model finding is never "confirmed": a verified quote proves the words
+//     are on the page, the finding itself stays an AI judgement (BUG-022);
+//   * visual claims (size, colour, contrast, placement…) are dropped: the
+//     reviewer sees text only (lib/analysis/findingRules isVisualClaim);
+//   * every lost point gets an issue with a recommendation, unless a check
+//     or model issue already covers it (deductionIssues, BUG-020).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -40,7 +46,9 @@ import {
 	type ModelCriterionId,
 	type VerifiedRating,
 } from '@/lib/scoring/rubric';
-import { SCORING_VERSION, type ScoreBreakdown } from '@/lib/scoring/types';
+import { SUB_FIX } from '@/lib/scoring/rubric';
+import { SCORING_VERSION, type CriterionScore, type ScoreBreakdown } from '@/lib/scoring/types';
+import { isVisualClaim } from '@/lib/analysis/findingRules';
 import type { StoredAnalysis, StoredCheck, StoredIssue } from '@/lib/report/canonical';
 
 // ─── Model output ───────────────────────────────────────────────────────────
@@ -118,6 +126,8 @@ export function sanitizeAssessment(r: any): ModelAssessment {
 					rating: Math.min(4, Math.max(0, Math.round(rating))),
 					evidence: strList(c.evidence, 3, 300),
 					reason: str(c.reason, 400),
+					gap: str(c.gap, 600),
+					fix: str(c.fix, 1000),
 				} satisfies CriterionRating,
 			];
 		}),
@@ -201,7 +211,7 @@ export type ScanAnalysis = {
 	technical: TechnicalReport;
 	review: ReviewCoverage & {
 		/** Findings removed by the evidence rules, for transparency and evals. */
-		removed: { unverifiedQuotes: number; absenceClaims: number; keywordsOnPage: number };
+		removed: { unverifiedQuotes: number; absenceClaims: number; keywordsOnPage: number; visualClaims: number };
 	};
 };
 
@@ -260,6 +270,7 @@ function checkIssues(t: TechnicalReport, e: SiteEvidence): StoredIssue[] {
 					element: c.group,
 					confidence: 'confirmed',
 					verified: true,
+					kind: 'measurement',
 				},
 				source: 'check',
 			} satisfies StoredIssue;
@@ -275,13 +286,19 @@ function modelIssues(
 	page: PageText,
 	coverage: ReviewCoverage,
 	finalUrl: string,
-): { kept: StoredIssue[]; unverifiedQuotes: number; absenceClaims: number } {
+): { kept: StoredIssue[]; unverifiedQuotes: number; absenceClaims: number; visualClaims: number } {
 	let unverifiedQuotes = 0;
 	let absenceClaims = 0;
+	let visualClaims = 0;
 	const kept: StoredIssue[] = [];
 	for (const i of issues) {
 		if (i.kind === 'absence' && coverage.truncated) {
 			absenceClaims++;
+			continue;
+		}
+		// The reviewer sees page text, not the rendered page: no visual claims.
+		if (isVisualClaim(i.title, i.explanation)) {
+			visualClaims++;
 			continue;
 		}
 		const quote = i.evidence.quote;
@@ -301,15 +318,116 @@ function modelIssues(
 				quote: verified ? quote : null,
 				sourceUrl: finalUrl,
 				element: i.evidence.element || null,
-				// Only a quote found on the page confirms a finding. Absences
-				// (over the full text) and risks are the model's judgement.
-				confidence: verified && i.kind === 'observation' ? 'confirmed' : 'inferred',
+				// A verified quote proves the words are on the page; the finding
+				// drawn from them is still the model's judgement (never "confirmed").
+				confidence: 'inferred',
 				verified,
+				kind: verified ? 'page_text' : 'inference',
 			},
 			source: 'model',
 		});
 	}
-	return { kept, unverifiedQuotes, absenceClaims };
+	return { kept, unverifiedQuotes, absenceClaims, visualClaims };
+}
+
+/** Which check reports the same problem as a deterministic sub-check. */
+export const SUB_CHECK: Record<string, string> = {
+	'Text in raw HTML': 'raw-html-content',
+	'Not noindexed': 'noindex',
+	'AI answer bots allowed': 'robots',
+	'Exactly one H1': 'h1',
+	'Two or more H2s': 'h2',
+	'Descriptive title': 'title',
+	'Meta description': 'meta-description',
+	'Language attribute': 'lang',
+	'JSON-LD present': 'json-ld',
+	'Business type declared': 'json-ld',
+	'All JSON-LD valid': 'json-ld-valid',
+	Sitemap: 'sitemap',
+	'Canonical URL': 'canonical',
+	HTTPS: 'https',
+	'Link-preview tags': 'open-graph',
+	'llms.txt': 'llms-txt',
+};
+
+const slug = (s: string) =>
+	s
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-')
+		.replace(/^-|-$/g, '')
+		.slice(0, 40);
+
+/**
+ * BUG-020: every AI Understanding point lost gets an issue with a
+ * recommendation, unless a check issue (same problem) or a model issue on the
+ * AI pillar already explains it.
+ *   * deterministic criteria: one issue per measured sub-check below full
+ *     marks (source 'check', evidence 'measurement');
+ *   * model criteria: one issue per criterion rated below 4 that has a stated
+ *     gap (source 'model', evidence 'inference', never 'confirmed').
+ */
+export function deductionIssues(
+	ai: CriterionScore[],
+	existing: StoredIssue[],
+	finalUrl: string,
+): StoredIssue[] {
+	const checkIds = new Set(existing.filter((i) => i.source === 'check').map((i) => i.id.replace(/^check-/, '')));
+	const aiModelIssue = existing.some((i) => i.source === 'model' && i.pillar === 'ai_understanding');
+	const out: StoredIssue[] = [];
+	for (const c of ai) {
+		if (c.method === 'deterministic') {
+			for (const s of c.checks ?? []) {
+				if (s.got === null || s.got >= s.points) continue;
+				const checkId = SUB_CHECK[s.label];
+				if (checkId && checkIds.has(checkId)) continue;
+				const lost = Math.round((s.points - s.got) * 10) / 10;
+				const category = (checkId && CHECK_CATEGORY[checkId]) || 'structured_data';
+				out.push({
+					id: `gap-${c.id}-${slug(s.label)}`,
+					issue: `${c.label}: ${s.label} (${s.got} of ${s.points} points)`.slice(0, 300),
+					whyItHurts: `This measured check cost ${lost} point${lost === 1 ? '' : 's'} of AI Understanding.`,
+					fix: SUB_FIX[s.label] ?? '',
+					pillar: 'ai_understanding',
+					category: category === 'accessibility' ? 'technical_seo' : category,
+					severity: lost >= 5 ? 'medium' : 'low',
+					impact: lost >= 5 ? 'medium' : 'low',
+					effort: 'low',
+					evidence: {
+						quote: null,
+						sourceUrl: finalUrl,
+						element: c.label,
+						confidence: 'confirmed',
+						verified: true,
+						kind: 'measurement',
+					},
+					source: 'check',
+				});
+			}
+		} else if (!aiModelIssue && c.rating !== null && c.rating < 4 && c.earned < c.available && (c.gap || c.note)) {
+			const lost = Math.round((c.available - c.earned) * 10) / 10;
+			out.push({
+				id: `gap-${c.id}`,
+				issue: `${c.label}: rated ${c.rating} of 4 (${lost} point${lost === 1 ? '' : 's'} lost)`.slice(0, 300),
+				whyItHurts: (c.gap || c.note).slice(0, 600),
+				fix: (c.fix ?? '').slice(0, 1000),
+				pillar: 'ai_understanding',
+				category: 'business_information',
+				severity: lost >= 5 ? 'medium' : 'low',
+				impact: lost >= 5 ? 'medium' : 'low',
+				effort: 'medium',
+				evidence: {
+					quote: null,
+					sourceUrl: finalUrl,
+					element: c.label,
+					confidence: 'inferred',
+					verified: false,
+					kind: 'inference',
+				},
+				source: 'model',
+			});
+		}
+	}
+	return out;
 }
 
 function uniqueIds(issues: StoredIssue[]): StoredIssue[] {
@@ -353,7 +471,9 @@ export function buildAnalysis(input: {
 	);
 
 	const m = modelIssues(text.issues, page, coverage, evidence.finalUrl);
-	const issues = uniqueIds(prioritise([...m.kept, ...checkIssues(technical, evidence)])).slice(0, MAX_ISSUES);
+	const found = [...m.kept, ...checkIssues(technical, evidence)];
+	const gaps = deductionIssues(scored.breakdown.ai, found, evidence.finalUrl);
+	const issues = uniqueIds(prioritise([...found, ...gaps])).slice(0, MAX_ISSUES);
 
 	const keywords = text.ai.missingKeywords.filter((k) => !termOnPage(k, page));
 
@@ -384,6 +504,7 @@ export function buildAnalysis(input: {
 			removed: {
 				unverifiedQuotes: m.unverifiedQuotes,
 				absenceClaims: m.absenceClaims,
+				visualClaims: m.visualClaims,
 				keywordsOnPage: text.ai.missingKeywords.length - keywords.length,
 			},
 		},

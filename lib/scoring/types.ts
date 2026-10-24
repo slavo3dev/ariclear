@@ -36,7 +36,16 @@ export type CriterionScore = {
 	evidence: string[];
 	/** One-line reason shown to the user. */
 	note: string;
+	/** Deterministic criteria: every sub-check (got null = could not check). Absent on scans before 2026-12-11. */
+	checks?: CriterionCheck[];
+	/** Why points were lost (empty when full marks). Absent on older scans. */
+	gap?: string;
+	/** How to earn the missing points. Absent on older scans. */
+	fix?: string;
 };
+
+/** One measured sub-check of a deterministic criterion. */
+export type CriterionCheck = { label: string; points: number; got: number | null };
 
 export type ScoreBreakdown = {
 	version: number;

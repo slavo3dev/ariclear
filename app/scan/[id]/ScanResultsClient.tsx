@@ -354,6 +354,11 @@ export function ScanResultsClient({
 								</span>
 							</div>
 						)}
+						{report.copyWarnings.length > 0 && (
+							<p className='text-[11px] text-amber-800'>
+								Note on this copy: {report.copyWarnings.join(' ')}
+							</p>
+						)}
 					</div>
 				</Section>
 			)}
@@ -378,10 +383,10 @@ export function ScanResultsClient({
 			)}
 
 			{/* Action plan */}
-			{scan.action_plan?.length > 0 && (
+			{report.actionPlan.length > 0 && (
 				<Section title='Action Plan'>
 					<div className='space-y-3'>
-						{scan.action_plan.map((step, i) => (
+						{report.actionPlan.map((step, i) => (
 							<div
 								key={i}
 								className='flex gap-3 rounded-2xl bg-cream-50 p-4 ring-1 ring-choco-100'>
@@ -405,6 +410,11 @@ export function ScanResultsClient({
 									<p className='mt-1 text-xs text-choco-600'>
 										{step.details}
 									</p>
+									{step.done && (
+										<p className='mt-1 text-[11px] text-choco-500'>
+											Related issue marked done by you. Not yet verified: a new scan checks it.
+										</p>
+									)}
 								</div>
 							</div>
 						))}

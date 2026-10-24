@@ -132,12 +132,15 @@ function issueView(i: ReportIssue) {
 					quote: i.evidence.quote,
 					element: i.evidence.element,
 					confidence: i.evidence.confidence,
+					kind: i.evidence.kind,
 					verifiedOnPage: i.evidence.verified,
 				}
 			: null,
 		whyItMatters: i.explanation,
 		fix: i.fix,
+		// The user's own tick; a new scan verifies the fix.
 		markedDone: i.done,
+		visualClaimUnverified: i.visualClaim,
 	};
 }
 
@@ -148,6 +151,9 @@ const criterionView = (c: CriterionScore) => ({
 	method: c.method,
 	evidence: c.evidence,
 	note: c.note,
+	pointsLostBecause: c.gap ?? null,
+	howToEarnThem: c.fix ?? null,
+	checks: c.checks ?? null,
 });
 
 function scoringView(r: CanonicalReport) {

@@ -213,6 +213,10 @@ export type CriterionRating = {
 	rating: number; // integer 0-4
 	evidence: string[]; // quotes as the model gave them
 	reason: string;
+	/** What is missing for a 4 (empty when rated 4). */
+	gap?: string;
+	/** How to earn the missing points (empty when rated 4). */
+	fix?: string;
 };
 
 /** The same rating after quote verification (see lib/analysis/evidenceCheck). */
@@ -253,6 +257,12 @@ export function scoreModelCriterion(id: ModelCriterionId, reviews: VerifiedRatin
 	const evidence = [...new Set(reviews.flatMap((r) => r.verifiedEvidence))].slice(0, 3);
 	const reason = reviews.map((r) => r.reason).find((x) => x.trim()) ?? '';
 	const levelText = d.levels?.[Math.round(rating)] ?? '';
+	const full = rating >= 4;
+	const gap = full
+		? ''
+		: (reviews.map((r) => r.gap ?? '').find((x) => x.trim()) ??
+			(capped ? 'The supporting quote was not found on the page.' : ''));
+	const fix = full ? '' : (reviews.map((r) => r.fix ?? '').find((x) => x.trim()) ?? '');
 	return {
 		id,
 		label: d.label,
@@ -268,6 +278,8 @@ export function scoreModelCriterion(id: ModelCriterionId, reviews: VerifiedRatin
 		]
 			.filter(Boolean)
 			.join(' '),
+		gap,
+		fix,
 	};
 }
 
@@ -296,8 +308,43 @@ function deterministic(id: DeterministicCriterionId, subs: Sub[]): CriterionScor
 		note: unchecked.length
 			? `Measured. Not checked (scaled over the rest): ${unchecked.join(', ')}.`
 			: 'Measured from the page.',
+		checks: subs.map((s) => ({ label: s.label, points: s.points, got: s.got === null ? null : round1(s.got) })),
+		gap: subs
+			.filter((s) => s.got !== null && s.got < s.points)
+			.map((s) => `${s.label}: ${round1(s.got ?? 0)} of ${s.points}`)
+			.join('; '),
+		fix: subs
+			.filter((s) => s.got !== null && s.got < s.points)
+			.map((s) => SUB_FIX[s.label] ?? '')
+			.filter(Boolean)
+			.join(' '),
 	};
 }
+
+/**
+ * How to earn each measured sub-point. Shown in the breakdown and used for
+ * the deduction recommendations (lib/analysis/scanRow deductionIssues).
+ */
+export const SUB_FIX: Record<string, string> = {
+	'Text in raw HTML': 'Render the main text in the HTML the server sends (server-side rendering or static generation), so crawlers that do not run JavaScript can read it.',
+	'Not noindexed': 'Remove the noindex robots meta tag (or X-Robots-Tag header) from the page.',
+	'AI answer bots allowed': 'Allow AI answer bots (for example OAI-SearchBot, PerplexityBot, Claude-SearchBot) in robots.txt.',
+	'Exactly one H1': 'Use exactly one H1 that says what the business does.',
+	'Two or more H2s': 'Add H2 headings for the main sections (services, who it is for, pricing, contact).',
+	'Descriptive title': 'Write a 15-65 character title naming the business and what it offers.',
+	'Meta description': 'Write a 70-170 character meta description: what you offer, for whom, and why.',
+	'Language attribute': 'Set the page language, e.g. <html lang="en">.',
+	'JSON-LD present': 'Add JSON-LD structured data describing the business.',
+	'Business type declared': 'Declare the business type in JSON-LD (e.g. Organization, LocalBusiness, SoftwareApplication).',
+	'Business details (address, phone, hours)':
+		'Add the contact details that apply to your business to the JSON-LD (telephone or contactPoint; address and openingHours only if customers visit a physical location). An online-only business may not be able to earn these points in scoring v2; see the note on business-type relevance.',
+	'All JSON-LD valid': 'Fix the JSON-LD so every block parses as valid JSON.',
+	Sitemap: 'Publish /sitemap.xml and list it in robots.txt.',
+	'Canonical URL': 'Add <link rel="canonical"> pointing to the preferred URL of the page.',
+	HTTPS: 'Serve the site over HTTPS only.',
+	'Link-preview tags': 'Add og:title, og:description and og:image tags.',
+	'llms.txt': 'Publish /llms.txt with a short summary of the business for AI assistants.',
+};
 
 /** The four deterministic AI Understanding criteria. */
 export function deterministicCriteria(e: SiteEvidence): CriterionScore[] {

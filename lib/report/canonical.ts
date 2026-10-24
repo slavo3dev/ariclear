@@ -18,7 +18,9 @@ import {
 	isLevel,
 	isPillar,
 	isSeverity,
+	EVIDENCE_KINDS,
 	type Confidence,
+	type EvidenceKind,
 	type IssueCategory,
 	type Level,
 	type Pillar,
@@ -32,6 +34,9 @@ import {
 	type ScoreBreakdown,
 } from '@/lib/scoring/types';
 import { overallScore } from '@/lib/score';
+import { copyWarnings, isVisualClaim, linkStepToIssue } from '@/lib/analysis/findingRules';
+import type { CriterionCheck } from '@/lib/scoring/types';
+import { SUB_FIX } from '@/lib/scoring/rubric';
 
 // ─── Stored shapes (what the `scans` row holds) ─────────────────────────────
 
@@ -77,6 +82,8 @@ export type StoredIssue = {
 		element: string | null;
 		confidence: Confidence;
 		verified: boolean;
+		/** What backs the finding (since 2026-12-11; derived for older rows). */
+		kind?: EvidenceKind;
 	};
 	source?: 'model' | 'check';
 };
@@ -86,6 +93,10 @@ export type ActionStep = {
 	impact: Level;
 	effort: Level;
 	details: string;
+	/** The issue this step addresses (stored link, or matched by words); null if none. */
+	issueId?: string | null;
+	/** True when that issue is marked done by the user. */
+	done?: boolean;
 };
 
 /** The `scans` columns the canonical report reads. */
@@ -133,13 +144,24 @@ export type ReportIssue = {
 		quote: string | null;
 		sourceUrl: string | null;
 		element: string | null;
+		/** confirmed = measured by a check; inferred = AI judgement (with or without a quote). */
 		confidence: Confidence;
+		/** The quote was found word for word on the fetched page. */
 		verified: boolean;
+		kind: EvidenceKind;
 	} | null;
 	explanation: string;
 	fix: string;
 	source: 'model' | 'check' | 'legacy';
 	done: boolean;
+	/**
+	 * open, or marked_done: ticked by the user. A tick is the user's word; it
+	 * is not verified until a new scan no longer finds the issue
+	 * (lifecycle: docs/architecture/SCORING-ENGINE.md, "Issue lifecycle").
+	 */
+	status: 'open' | 'marked_done';
+	/** The finding judges how the page looks, which a text-only scan cannot see. */
+	visualClaim: boolean;
 };
 
 export type ReportChecklistItem = {
@@ -179,6 +201,10 @@ export type CanonicalReport = {
 		checkedAt: string | null;
 	};
 	copy: { headline: string | null; subheadline: string | null; cta: string | null };
+	/** Problems with the suggested copy found by lib/analysis/findingRules copyWarnings. */
+	copyWarnings: string[];
+	/** How the overall score is computed from the pillar scores (shown in the report). */
+	scoreMath: { human: number; ai: number; mean: number; overall: number; formula: string };
 	/** Priority order (severity, impact, effort). Legacy scans keep their order. */
 	issues: ReportIssue[];
 	actionPlan: ActionStep[];
@@ -213,20 +239,41 @@ function actionSteps(v: unknown): ActionStep[] {
 			impact: isLevel(s.impact) ? s.impact : 'medium',
 			effort: isLevel(s.effort) ? s.effort : 'medium',
 			details: String(s.details ?? ''),
+			issueId: typeof s.issueId === 'string' ? s.issueId : null,
 		}))
 		.filter((s) => s.title)
 		.slice(0, 15);
 }
 
-function evidenceOf(v: unknown): ReportIssue['evidence'] {
+/**
+ * Evidence, normalised (BUG-022). Only a measured check is "confirmed". A
+ * model finding is an AI judgement even when its quote is verified: the
+ * quote proves the words are on the page, not the conclusion. Older v2 rows
+ * stored "confirmed" for verified model quotes; they are read as inferred.
+ */
+function evidenceOf(v: unknown, source: 'model' | 'check'): ReportIssue['evidence'] {
 	const e = obj(v);
 	if (!e) return null;
+	const quote = text(e.quote, 600);
+	const verified = e.verified === true;
+	const kind: EvidenceKind =
+		source === 'check'
+			? 'measurement'
+			: (EVIDENCE_KINDS as readonly string[]).includes(String(e.kind)) && e.kind !== 'visual' && e.kind !== 'measurement'
+				? (e.kind as EvidenceKind)
+				: quote && verified
+					? 'page_text'
+					: 'inference';
 	return {
-		quote: text(e.quote, 600),
+		quote,
 		sourceUrl: text(e.sourceUrl, 2000),
 		element: text(e.element, 200),
-		confidence: isConfidence(e.confidence) ? e.confidence : 'inferred',
-		verified: e.verified === true,
+		confidence:
+			source === 'check'
+				? isConfidence(e.confidence) ? e.confidence : 'confirmed'
+				: isConfidence(e.confidence) && e.confidence === 'unknown' ? 'unknown' : 'inferred',
+		verified,
+		kind,
 	};
 }
 
@@ -239,6 +286,9 @@ function issuesOf(v: unknown, legacy: boolean, checked: Map<string, boolean>): R
 		const title = String(i.issue ?? i.title ?? '').trim();
 		if (!title) return;
 		const id = typeof i.id === 'string' && i.id ? i.id : `issue-${idx}`;
+		const source = legacy ? 'legacy' : i.source === 'check' ? 'check' : 'model';
+		const explanation = String(i.whyItHurts ?? i.explanation ?? '');
+		const done = checked.get(id) ?? false;
 		out.push({
 			id,
 			title,
@@ -247,14 +297,25 @@ function issuesOf(v: unknown, legacy: boolean, checked: Map<string, boolean>): R
 			severity: !legacy && isSeverity(i.severity) ? i.severity : null,
 			impact: !legacy && isLevel(i.impact) ? i.impact : null,
 			effort: !legacy && isLevel(i.effort) ? i.effort : null,
-			evidence: legacy ? null : evidenceOf(i.evidence),
-			explanation: String(i.whyItHurts ?? i.explanation ?? ''),
+			evidence: legacy ? null : evidenceOf(i.evidence, source === 'check' ? 'check' : 'model'),
+			explanation,
 			fix: String(i.fix ?? ''),
-			source: legacy ? 'legacy' : i.source === 'check' ? 'check' : 'model',
-			done: checked.get(id) ?? false,
+			source,
+			done,
+			status: done ? 'marked_done' : 'open',
+			visualClaim: source === 'model' && isVisualClaim(title, explanation),
 		});
 	});
 	return out;
+}
+
+/** Link each plan step to its issue (stored link first) and mirror the done mark (BUG-024). */
+function linkPlan(steps: ActionStep[], issues: ReportIssue[]): ActionStep[] {
+	const byId = new Map(issues.map((i) => [i.id, i]));
+	return steps.map((s) => {
+		const id = s.issueId && byId.has(s.issueId) ? s.issueId : linkStepToIssue(s, issues);
+		return { ...s, issueId: id, done: id ? (byId.get(id)?.done ?? false) : false };
+	});
 }
 
 function checkedMap(v: unknown): Map<string, boolean> {
@@ -278,8 +339,8 @@ function storedAnalysis(v: unknown): StoredAnalysis | null {
 		version: typeof a.version === 'number' ? a.version : 2,
 		breakdown: {
 			version: typeof b.version === 'number' ? b.version : 2,
-			human: b.human as CriterionScore[],
-			ai: b.ai as CriterionScore[],
+			human: (b.human as CriterionScore[]).map(withChecks),
+			ai: (b.ai as CriterionScore[]).map(withChecks),
 		},
 		technical:
 			t && typeof t.score === 'number' && Array.isArray(t.checks)
@@ -304,6 +365,55 @@ export function scoringVersionOf(row: Pick<ScanRowLike, 'scoring_version' | 'ana
 	if (a && typeof a.version === 'number') return a.version;
 	if (Array.isArray(row.issues) && row.issues.some((i) => isCategory(obj(i)?.category))) return 2;
 	return LEGACY_SCORING_VERSION;
+}
+
+/**
+ * Sub-checks of a measured criterion. Stored since 2026-12-11; for earlier
+ * v2 scans they are read back from the evidence lines ("Sitemap: 3/3",
+ * "llms.txt: could not check"), which list every sub-check.
+ */
+export function criterionChecks(c: Pick<CriterionScore, 'method' | 'evidence' | 'checks'>): CriterionCheck[] {
+	if (c.method !== 'deterministic') return [];
+	if (Array.isArray(c.checks)) return c.checks;
+	const out: CriterionCheck[] = [];
+	for (const line of c.evidence ?? []) {
+		const m = /^(.*): (?:(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)|could not check)$/.exec(line);
+		if (!m) continue;
+		out.push(m[2] === undefined ? { label: m[1], points: 0, got: null } : { label: m[1], points: Number(m[3]), got: Number(m[2]) });
+	}
+	return out;
+}
+
+function withChecks(c: CriterionScore): CriterionScore {
+	if (c.method !== 'deterministic' || Array.isArray(c.checks)) return c;
+	const checks = criterionChecks(c);
+	const lost = checks.filter((k) => k.got !== null && k.got < k.points);
+	return {
+		...c,
+		checks,
+		gap: c.gap ?? lost.map((k) => `${k.label}: ${k.got} of ${k.points}`).join('; '),
+		fix:
+			c.fix ??
+			lost
+				.map((k) => SUB_FIX[k.label] ?? '')
+				.filter(Boolean)
+				.join(' '),
+	};
+}
+
+/** Overall = mean of the two rounded pillar scores, rounded half up (lib/score overallScore). */
+export function scoreMath(human: number, ai: number, overall: number): CanonicalReport['scoreMath'] {
+	const mean = (human + ai) / 2;
+	return {
+		human,
+		ai,
+		mean,
+		overall,
+		formula:
+			mean === overall
+				? `Overall = (Human ${human} + AI ${ai}) / 2 = ${overall}`
+				: `Overall = (Human ${human} + AI ${ai}) / 2 = ${mean}, rounded to ${overall}`,
+	};
 }
 
 // ─── Build ──────────────────────────────────────────────────────────────────
@@ -333,6 +443,12 @@ export function canonicalFromScanRow(row: ScanRowLike): CanonicalReport {
 
 	const human = typeof row.human_score === 'number' ? row.human_score : 0;
 	const ai = typeof row.ai_score === 'number' ? row.ai_score : 0;
+	const overall = typeof row.overall_score === 'number' ? row.overall_score : overallScore(human, ai);
+	const copy = {
+		headline: text(row.suggested_headline, 300),
+		subheadline: text(row.suggested_subheadline, 500),
+		cta: text(row.suggested_cta, 100),
+	};
 	const technicalScore =
 		typeof row.technical_score === 'number' ? row.technical_score : (analysis?.technical?.score ?? null);
 
@@ -343,7 +459,7 @@ export function canonicalFromScanRow(row: ScanRowLike): CanonicalReport {
 		scannedAt: row.created_at,
 		scoring: { version, legacy, label: scoringLabel(version) },
 		scores: {
-			overall: typeof row.overall_score === 'number' ? row.overall_score : overallScore(human, ai),
+			overall,
 			human,
 			ai,
 			technical: technicalScore,
@@ -367,13 +483,11 @@ export function canonicalFromScanRow(row: ScanRowLike): CanonicalReport {
 			source: analysis?.technical ? 'scan' : null,
 			checkedAt: analysis?.technical ? row.created_at : null,
 		},
-		copy: {
-			headline: text(row.suggested_headline, 300),
-			subheadline: text(row.suggested_subheadline, 500),
-			cta: text(row.suggested_cta, 100),
-		},
+		copy,
+		copyWarnings: legacy ? [] : copyWarnings(copy),
+		scoreMath: scoreMath(human, ai, overall),
 		issues,
-		actionPlan: actionSteps(row.action_plan),
+		actionPlan: legacy ? actionSteps(row.action_plan) : linkPlan(actionSteps(row.action_plan), issues),
 		checklist,
 		prompt: text(row.ai_prompt, 8000),
 		review: analysis ? analysis.review : null,

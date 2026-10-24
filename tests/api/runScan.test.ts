@@ -148,7 +148,10 @@ describe('runScan (single-model path, scoring v2)', () => {
 		const sd = analysis.breakdown.ai.find((c) => c.id === 'structured_data')!;
 		expect(sd.method).toBe('deterministic');
 		expect(sd.earned).toBeGreaterThanOrEqual(14);
-		expect(analysis.issues.some((i) => i.category === 'structured_data')).toBe(false);
+		// Any structured-data issue left is a measured lost sub-point, never a model claim.
+		const sdIssues = analysis.issues.filter((i) => i.category === 'structured_data');
+		expect(sdIssues.every((i) => i.source === 'check' && i.evidence?.kind === 'measurement')).toBe(true);
+		expect(sdIssues.every((i) => !/no schema/i.test(i.issue))).toBe(true);
 
 		// Model issues keep a valid category; absences are "inferred", not confirmed.
 		const pricing = analysis.issues.find((i) => i.issue === 'No pricing')!;

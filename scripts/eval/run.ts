@@ -353,7 +353,7 @@ function printReport(results: Result[]) {
 	const removed = scored.flatMap((r) => r.runs.map((x) => x.removed));
 	const sum = (k: keyof ScanAnalysis['review']['removed']) => removed.reduce((a, x) => a + x[k], 0);
 	console.log(
-		`evidence rules over ${removed.length} runs: unverified quotes removed ${sum('unverifiedQuotes')}, absence claims dropped ${sum('absenceClaims')}, "missing" keywords found on page ${sum('keywordsOnPage')}`,
+		`evidence rules over ${removed.length} runs: unverified quotes removed ${sum('unverifiedQuotes')}, absence claims dropped ${sum('absenceClaims')}, visual claims dropped ${sum('visualClaims') || 0}, "missing" keywords found on page ${sum('keywordsOnPage')}`,
 	);
 }
 

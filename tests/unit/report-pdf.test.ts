@@ -60,8 +60,8 @@ describe('report PDF: legacy scan (shaped like the 2026-12-05 QA report)', async
 
 	it('draws a checklist that matches the saved report data', () => {
 		const cells = pdf.layout.filter((e) => e.kind === 'cell');
-		expect(cells.filter((c) => c.text === 'Done')).toHaveLength(2);
-		expect(cells.filter((c) => c.text === 'Pending')).toHaveLength(2);
+		expect(cells.filter((c) => c.text === 'Marked done')).toHaveLength(2);
+		expect(cells.filter((c) => c.text === 'Open')).toHaveLength(2);
 		for (const item of report.checklist) {
 			expect(allText(cells)).toContain(norm(item.label));
 		}
@@ -99,10 +99,36 @@ describe('report PDF: rubric (v2) scan', async () => {
 		expect(text).toContain('Score: 75/100');
 	});
 
+	it('explains the overall score and lists every measured sub-check with lost points (BUG-025)', () => {
+		expect(text).toContain(norm(report.scoreMath.formula));
+		const sd = {
+			...v2Row,
+			analysis: {
+				...(v2Row.analysis as object),
+				breakdown: {
+					...(v2Row.analysis as { breakdown: object }).breakdown,
+					ai: (v2Row.analysis as { breakdown: { ai: Array<{ id: string }> } }).breakdown.ai.map((c) =>
+						c.id === 'technical_discoverability'
+							? { ...c, earned: 6, evidence: ['Sitemap: 0/3', 'Canonical URL: 2/2', 'HTTPS: 2/2', 'Link-preview tags: 1/2', 'llms.txt: could not check'] }
+							: c,
+					),
+				},
+			},
+		};
+		return build(canonicalFromScanRow(sd)).then((p) => {
+			const t = allText(p.layout);
+			for (const label of ['Sitemap', 'Canonical URL', 'HTTPS', 'Link-preview tags', 'llms.txt']) expect(t).toContain(label);
+			expect(t).toContain('could not check (not counted)');
+			expect(t).toMatch(/Points lost/);
+			expect(t).toMatch(/To earn them/);
+		});
+	});
+
 	it('prints evidence with its confidence, and flags unverified quotes', () => {
-		expect(text).toContain('EVIDENCE (CONFIRMED ON THE PAGE)');
+		// A verified quote proves the words are on the page; the finding stays an AI judgement.
+		expect(text).toContain('EVIDENCE (QUOTE FOUND ON THE PAGE; THE FINDING IS AN AI JUDGEMENT)');
 		expect(text).toContain('"Quality service you can trust"');
-		expect(text).toContain('EVIDENCE (INFERRED RISK, NOT VERIFIED ON THE PAGE)');
+		expect(text).toContain('EVIDENCE (AI JUDGEMENT, NO QUOTE)');
 	});
 
 	it('lists the stored technical checks with their status', () => {
@@ -112,8 +138,8 @@ describe('report PDF: rubric (v2) scan', async () => {
 
 	it('includes every issue (even one missing from the saved checklist) in the checklist', () => {
 		const cells = pdf.layout.filter((e) => e.kind === 'cell');
-		expect(cells.filter((c) => c.text === 'Done')).toHaveLength(1);
-		expect(cells.filter((c) => c.text === 'Pending')).toHaveLength(2);
+		expect(cells.filter((c) => c.text === 'Marked done')).toHaveLength(1);
+		expect(cells.filter((c) => c.text === 'Open')).toHaveLength(2);
 		expect(allText(cells)).toContain('Open Graph tags are missing');
 	});
 
@@ -140,9 +166,9 @@ describe('report PDF: stress (32 issues, long titles and paragraphs)', async () 
 	it('draws a multi-page checklist that matches the report', () => {
 		const cells = pdf.layout.filter((e) => e.kind === 'cell');
 		const done = report.checklist.filter((c) => c.checked).length;
-		expect(cells.filter((c) => c.text === 'Done')).toHaveLength(done);
-		expect(cells.filter((c) => c.text === 'Pending')).toHaveLength(report.checklist.length - done);
-		const pages = new Set(cells.filter((c) => c.text === 'Done' || c.text === 'Pending').map((c) => c.page));
+		expect(cells.filter((c) => c.text === 'Marked done')).toHaveLength(done);
+		expect(cells.filter((c) => c.text === 'Open')).toHaveLength(report.checklist.length - done);
+		const pages = new Set(cells.filter((c) => c.text === 'Marked done' || c.text === 'Open').map((c) => c.page));
 		expect(pages.size).toBeGreaterThan(1);
 	});
 

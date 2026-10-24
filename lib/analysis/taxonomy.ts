@@ -104,9 +104,29 @@ export const CONFIDENCES = ['confirmed', 'inferred', 'unknown'] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {
-	confirmed: 'Confirmed on the page',
-	inferred: 'Inferred risk',
+	confirmed: 'Measured',
+	inferred: 'AI judgement',
 	unknown: 'Not inspected',
+};
+
+/**
+ * What backs a finding (Phase 02.3 QA, BUG-022). Kept apart from confidence:
+ *   page_text:   a quote verified word for word on the fetched page. It
+ *                proves the words are there; the finding drawn from them is
+ *                still an AI judgement.
+ *   measurement: a deterministic check of the HTML, robots.txt, sitemap ...
+ *   inference:   the model's judgement with no verified quote.
+ *   visual:      a judgement about how the page looks. RESERVED: scans read
+ *                text only, so no finding may claim visual evidence.
+ */
+export const EVIDENCE_KINDS = ['page_text', 'measurement', 'inference', 'visual'] as const;
+export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
+
+export const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
+	page_text: 'Quote found on the page',
+	measurement: 'Measured by a check',
+	inference: 'AI judgement, no quote',
+	visual: 'Visual judgement',
 };
 
 export const isCategory = (v: unknown): v is IssueCategory =>

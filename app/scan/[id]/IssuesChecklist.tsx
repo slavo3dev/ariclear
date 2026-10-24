@@ -11,7 +11,7 @@
 import { useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import type { ReportIssue } from '@/lib/report/canonical';
-import { CATEGORY_LABEL, CONFIDENCE_LABEL, PILLAR_LABEL, SEVERITY_LABEL, type Severity } from '@/lib/analysis/taxonomy';
+import { CATEGORY_LABEL, EVIDENCE_KIND_LABEL, PILLAR_LABEL, SEVERITY_LABEL, type Severity } from '@/lib/analysis/taxonomy';
 import { useAskAri } from '@ariclear/components';
 
 const SEVERITY_CLASS: Record<Severity, string> = {
@@ -69,12 +69,18 @@ export function IssuesChecklist({ scanId, issues }: { scanId: string; issues: Re
 					Issues to fix · most important first
 				</p>
 				<p className='text-xs font-medium text-choco-600'>
-					{done} of {issues.length} done
+					{done} of {issues.length} marked done by you
 				</p>
 			</div>
 			<div className='mt-2 h-1.5 w-full rounded-full bg-choco-100'>
 				<div className='h-1.5 rounded-full bg-green-600 transition-all' style={{ width: `${pct}%` }} />
 			</div>
+
+			{done > 0 && (
+				<p className='mt-1.5 text-[11px] text-choco-500'>
+					Ticks are your own record. A new scan checks whether a fix worked.
+				</p>
+			)}
 
 			<ul className='mt-4 space-y-2'>
 				{issues.map((issue) => {
@@ -87,7 +93,7 @@ export function IssuesChecklist({ scanId, issues }: { scanId: string; issues: Re
 									type='checkbox'
 									checked={isDone}
 									onChange={() => toggle(issue.id)}
-									aria-label={`Mark "${issue.title}" as fixed`}
+									aria-label={`Mark "${issue.title}" as done`}
 									className='mt-0.5 h-4 w-4 shrink-0 accent-choco-900'
 								/>
 								<button
@@ -129,14 +135,30 @@ export function IssuesChecklist({ scanId, issues }: { scanId: string; issues: Re
 											<span className='ml-1.5'>
 												<Chip
 													className={
-														issue.evidence.confidence === 'confirmed'
+														issue.evidence.kind === 'measurement'
 															? 'bg-green-50 text-green-800 ring-green-200'
 															: 'bg-white text-choco-600 ring-choco-200'
 													}>
-													{CONFIDENCE_LABEL[issue.evidence.confidence]}
+													{EVIDENCE_KIND_LABEL[issue.evidence.kind]}
 												</Chip>
 											</span>
+											{issue.evidence.kind === 'page_text' && (
+												<span className='mt-0.5 block text-[11px] text-choco-500'>
+													The quote is on the page; what it means is an AI judgement.
+												</span>
+											)}
 										</div>
+									)}
+									{issue.visualClaim && (
+										<p className='text-[11px] text-amber-800'>
+											This finding describes how the page looks, which a text-only review cannot verify. Check it
+											yourself before acting on it.
+										</p>
+									)}
+									{isDone && (
+										<p className='text-[11px] text-choco-500'>
+											Marked done by you. Not yet verified: run a new scan to check the fix.
+										</p>
 									)}
 									{issue.explanation && (
 										<p className='text-xs text-choco-700'>
