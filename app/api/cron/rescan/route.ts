@@ -23,6 +23,7 @@ import { buildDigest } from '@/lib/email/digest';
 import { emailProvider, sendEmail } from '@/lib/email';
 import { unsubscribeUrl } from '@/lib/email/unsubscribe';
 import { createLogger, errorCode } from '@/lib/logger';
+import { overallScore } from '@/lib/score';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -126,7 +127,7 @@ async function rescanOne(site: Due, started: number): Promise<{ outcome: Outcome
 	if (saved.status !== 'ok') return { outcome: 'skipped', emailed: false };
 
 	const after = {
-		overall: Math.round((scan.report.human.clarityScore + scan.report.ai.aiSeoScore) / 2),
+		overall: overallScore(scan.report.human.clarityScore, scan.report.ai.aiSeoScore),
 		human: scan.report.human.clarityScore,
 		ai: scan.report.ai.aiSeoScore,
 	};

@@ -20,6 +20,7 @@ import {
 } from '@/lib/brand/alignment';
 import { clearLastBrandCheck, loadLastBrandCheck, saveLastBrandCheck } from '@/lib/brand/lastCheck';
 import { httpReason, track } from '@/lib/analytics';
+import { SCORE_FAIR, SCORE_GOOD, scoreBar, scoreText } from '@/lib/score';
 
 type Inputs = Partial<Record<PlatformKey, PlatformInput>>;
 
@@ -32,20 +33,10 @@ const BADGE: Record<PlatformKey, { short: string; className: string }> = {
 	youtube: { short: '▶', className: 'bg-[#ff0000] text-white' },
 };
 
-function scoreTone(score: number) {
-	if (score >= 70) return 'text-green-700';
-	if (score >= 40) return 'text-amber-600';
-	return 'text-red-700';
-}
-function scoreBar(score: number) {
-	if (score >= 70) return 'bg-green-600';
-	if (score >= 40) return 'bg-amber-500';
-	return 'bg-red-600';
-}
 function scoreWord(score: number) {
 	if (score >= 85) return 'Strongly aligned';
-	if (score >= 70) return 'Mostly aligned';
-	if (score >= 40) return 'Partly aligned';
+	if (score >= SCORE_GOOD) return 'Mostly aligned';
+	if (score >= SCORE_FAIR) return 'Partly aligned';
 	return 'Out of sync';
 }
 
@@ -384,7 +375,7 @@ function Results({
 			<div className='grid gap-4 lg:grid-cols-[1fr_2fr]'>
 				<div className='flex flex-col items-center justify-center rounded-3xl border border-choco-100 bg-white p-6 text-center shadow-soft'>
 					<p className='text-[11px] font-semibold uppercase tracking-[0.12em] text-choco-500'>Alignment score</p>
-					<p className={`mt-2 text-6xl font-bold leading-none ${scoreTone(s)}`}>{s}</p>
+					<p className={`mt-2 text-6xl font-bold leading-none ${scoreText(s)}`}>{s}</p>
 					<p className='mt-2 text-sm font-semibold text-choco-800'>{scoreWord(s)}</p>
 					<div className='mt-4 flex flex-wrap justify-center gap-1.5'>
 						{result.platforms.map((p) => (
@@ -392,7 +383,7 @@ function Results({
 								key={p.platform}
 								className='inline-flex items-center gap-1 rounded-full bg-cream-50 px-2 py-1 text-xs'>
 								<PlatformBadge platform={p.platform} size='sm' />
-								<span className={`font-semibold ${p.status === 'checked' ? scoreTone(p.score) : 'text-choco-400'}`}>
+								<span className={`font-semibold ${p.status === 'checked' ? scoreText(p.score) : 'text-choco-400'}`}>
 									{p.status === 'checked' ? p.score : 'name'}
 								</span>
 							</span>
@@ -487,7 +478,7 @@ function PlatformCard({ p }: { p: PlatformResult }) {
 					<p className='text-base font-semibold text-choco-900'>{def.label}</p>
 					<p className='text-xs text-choco-500'>{checked ? scoreWord(p.score) : 'Name checked only'}</p>
 				</div>
-				<p className={`text-3xl font-bold ${checked ? scoreTone(p.score) : 'text-choco-300'}`}>
+				<p className={`text-3xl font-bold ${checked ? scoreText(p.score) : 'text-choco-300'}`}>
 					{checked ? p.score : '—'}
 				</p>
 			</div>

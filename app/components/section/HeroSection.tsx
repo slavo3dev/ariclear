@@ -1,44 +1,10 @@
-'use client';
+// Server component: static marketing copy. The early-access waitlist that
+// used to live here was removed in Phase 01 (the product is live).
 
-import { FormEvent, useState } from 'react';
-import { Button, HeroPreviewCard } from '@ariclear/components';
-import { preorderRequest } from '@/helpers';
-import { toast } from 'react-hot-toast';
+import Link from 'next/link';
+import { HeroPreviewCard } from '@ariclear/components';
 
 export function HeroSection() {
-	const [email, setEmail] = useState('');
-	const [url, setUrl] = useState('');
-	const [submitted, setSubmitted] = useState(false);
-	const [loading, setLoading] = useState(false);
-
-	const handlePreorder = async (e: FormEvent) => {
-		e.preventDefault();
-		if (!email) return;
-
-		setLoading(true);
-		setSubmitted(false);
-
-		try {
-			await preorderRequest({ email, url });
-			setTimeout(() => {
-				setLoading(false);
-				setSubmitted(true);
-				setEmail('');
-				setUrl('');
-				toast.success("You're in! Check your email soon.");
-			}, 800);
-		} catch (error) {
-			const message =
-				error instanceof Error ? error.message : 'Something went wrong';
-			if (message === 'EMAIL_EXISTS') {
-				toast("You're already on the waitlist 👀", { icon: 'ℹ️' });
-			} else {
-				toast.error('Something went wrong. Please try again.');
-			}
-			setLoading(false);
-		}
-	};
-
 	return (
 		<section className='bg-gradient-to-b from-cream-50 to-cream-100'>
 			<div className='mx-auto flex max-w-6xl flex-col gap-12 px-4 py-12 sm:px-6 sm:py-16 lg:flex-row lg:items-center lg:py-20 lg:px-8'>
@@ -94,55 +60,21 @@ export function HeroSection() {
 						rewritten copy that works for both humans and ChatGPT.
 					</p>
 
-					{/* Pre-order / waitlist CTA */}
-					<div id='preorder' className='pt-2'>
-						<form
-							onSubmit={handlePreorder}
-							className='w-full max-w-xl space-y-3 rounded-2xl bg-white/80 p-4 shadow-soft ring-1 ring-choco-100 backdrop-blur'>
-							<label
-								htmlFor='email'
-								className='block text-xs font-medium uppercase tracking-[0.12em] text-choco-600'>
-								Get early access
-							</label>
-
-							<div className='flex flex-col gap-3 sm:flex-row sm:items-center'>
-								<input
-									id='email'
-									type='email'
-									required
-									value={email}
-									onChange={(e) => setEmail(e.target.value)}
-									placeholder='you@startup.com'
-									className='flex-1 rounded-full border border-choco-200 bg-cream-50 px-4 py-2 text-sm text-choco-900 placeholder:text-choco-400 focus:border-choco-500 focus:outline-none focus:ring-1 focus:ring-choco-500'
-								/>
-								<Button
-									type='submit'
-									className='shrink-0 sm:px-6'
-									disabled={loading}>
-									{loading ? 'Saving...' : 'Reserve my spot'}
-								</Button>
-							</div>
-
-							<input
-								type='url'
-								value={url}
-								onChange={(e) => setUrl(e.target.value)}
-								placeholder='Optional: drop your homepage URL for a preview critique'
-								className='w-full rounded-full border border-dashed border-choco-200 bg-cream-50 px-4 py-2 text-xs text-choco-900 placeholder:text-choco-400 focus:border-choco-500 focus:outline-none focus:ring-1 focus:ring-choco-500'
-							/>
-
-							<p className='text-[11px] text-choco-500'>
-								Join the early-access list. We&apos;ll email you
-								when your spot is ready.
-							</p>
-
-							{submitted && (
-								<p className='text-xs font-medium text-choco-700'>
-									✅ You&apos;re in. Ari will reach out once
-									the private alpha is ready.
-								</p>
-							)}
-						</form>
+					{/* Calls to action: the live product, not a waitlist. */}
+					<div className='flex flex-col gap-3 pt-2 sm:flex-row sm:items-center'>
+						<Link
+							href='/scan'
+							className='inline-flex items-center justify-center rounded-full bg-choco-900 px-6 py-2.5 text-sm font-semibold text-cream-50 transition hover:bg-choco-800'>
+							Run my free full scan
+						</Link>
+						<Link
+							href='/pricing'
+							className='inline-flex items-center justify-center rounded-full border border-choco-200 bg-white/80 px-6 py-2.5 text-sm font-medium text-choco-800 transition hover:bg-cream-50'>
+							See plans
+						</Link>
+						<p className='text-[11px] text-choco-500 sm:ml-2'>
+							Free account · 1 full scan · no credit card
+						</p>
 					</div>
 				</div>
 

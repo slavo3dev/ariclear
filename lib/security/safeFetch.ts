@@ -32,6 +32,7 @@ function isPrivateIPv4(ip: string): boolean {
 		// Only 192.0.0.0/24 (IETF) and 192.0.2.0/24 (TEST-NET-1) are reserved;
 		// the rest of 192.0.x.x is public (e.g. WordPress VIP at 192.0.64.0/18).
 		(a === 192 && b === 0 && (c === 0 || c === 2)) ||
+		(a === 192 && b === 88 && c === 99) || // 6to4 relay anycast (deprecated)
 		(a === 198 && (b === 18 || b === 19)) || // benchmarking
 		(a === 198 && b === 51 && c === 100) || // TEST-NET-2
 		(a === 203 && b === 0 && c === 113) || // TEST-NET-3
@@ -58,6 +59,17 @@ function isPrivateIp(ip: string): boolean {
 		}
 		// NAT64 / IPv4-compatible forms can also smuggle IPv4: refuse them
 		if (v.startsWith('64:ff9b:') || /^::[0-9a-f:.]+$/.test(v)) return true;
+		// 6to4 (2002::/16) and Teredo (2001:0::/32) embed an IPv4 address;
+		// documentation (2001:db8::/32) and discard (100::/64) are never real
+		// sites. Refuse them all (Phase 01).
+		if (
+			v.startsWith('2002:') ||
+			/^2001:0{0,4}:/.test(v) ||
+			v.startsWith('2001:db8:') ||
+			v.startsWith('100::') ||
+			v.startsWith('100:0:0:0:')
+		)
+			return true;
 		return (
 			v.startsWith('fc') ||
 			v.startsWith('fd') ||
@@ -65,6 +77,11 @@ function isPrivateIp(ip: string): boolean {
 			v.startsWith('fe9') ||
 			v.startsWith('fea') ||
 			v.startsWith('feb') ||
+			// fec0::/10, deprecated site-local
+			v.startsWith('fec') ||
+			v.startsWith('fed') ||
+			v.startsWith('fee') ||
+			v.startsWith('fef') ||
 			v.startsWith('ff')
 		);
 	}

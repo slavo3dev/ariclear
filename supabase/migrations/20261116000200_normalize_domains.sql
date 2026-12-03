@@ -1,5 +1,9 @@
 -- 20261116000200_normalize_domains.sql
 --
+-- STATUS: APPLIED in production (verified 2026-12-03 against the live schema,
+-- supabase/baseline/20261203_live_public_schema.sql). The "NOT APPLIED" note
+-- below is historical. Applied by hand in the SQL Editor, so the Supabase
+-- migration history table does not list it.
 -- Phase 2 follow-up. NOT APPLIED. Run it AFTER the Phase 2 code is deployed
 -- (together with 20261116000100_lock_scan_writes.sql).
 --

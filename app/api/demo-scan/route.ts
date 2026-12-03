@@ -14,8 +14,9 @@ import { describeFetchFailure, describeUnscorablePage } from '@/lib/analysis/fet
 import { clientIp, rateLimitAll } from '@/lib/security/rateLimit';
 import { extractPageContent, pageAsText, unscorableReason } from '@/lib/analysis/extractPage';
 import { fence, UNTRUSTED_RULE } from '@/lib/analysis/untrusted';
-import { clampScore } from '@/lib/analysis/scanRow';
+import { clampScore, overallScore } from '@/lib/score';
 import { createLogger, errorCode } from '@/lib/logger';
+import { aiLimits } from '@/lib/ai/limits';
 import { normalizeDomain } from '@/lib/domain';
 
 export const runtime = 'nodejs';
@@ -190,7 +191,13 @@ export async function POST(req: NextRequest) {
 
 	let analysis: ModelOut;
 	try {
-		const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+		const limits = aiLimits();
+		const openai = new OpenAI({
+			apiKey: process.env.OPENAI_API_KEY,
+			// The demo is a quick teaser: never wait longer than 30 s.
+			timeout: Math.min(limits.openaiTimeoutMs, 30_000),
+			maxRetries: Math.min(limits.openaiMaxRetries, 1),
+		});
 		const completion = await openai.chat.completions.create({
 			model: 'gpt-4o-mini',
 			temperature: 0.15,
@@ -220,12 +227,12 @@ export async function POST(req: NextRequest) {
 
 	const humanScore = clampScore(analysis.humanScore);
 	const aiScore = clampScore(analysis.aiScore);
-	const overallScore = Math.round((humanScore + aiScore) / 2);
+	const overall = overallScore(humanScore, aiScore);
 
 	const result: DemoResult = {
 		domain,
-		overallScore,
-		verdict: overallVerdict(overallScore),
+		overallScore: overall,
+		verdict: overallVerdict(overall),
 		human: {
 			score: humanScore,
 			verdict: humanVerdict(humanScore),

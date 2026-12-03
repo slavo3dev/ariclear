@@ -2,7 +2,7 @@
 // Brand alignment check (beta): does each social profile say the same thing
 // as the website? The check itself is lib/brand/check; this route adds:
 // * signed-in users only (proxy.ts guards it too);
-// * 5 per minute and 20 per day per user (one cheap model call, ~$0.002);
+// * 5 per minute and AI_BRAND_CHECKS_PER_DAY (default 20) per user;
 // * nothing is stored on the server.
 
 import { NextResponse } from 'next/server';
@@ -15,6 +15,7 @@ import {
 	type BrandCheckBody,
 } from '@/lib/brand/check';
 import { createLogger, errorCode } from '@/lib/logger';
+import { aiLimits, DAY_MS } from '@/lib/ai/limits';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
 
 		const limit = await rateLimitAll([
 			[`brand:${user.id}`, 5, 60_000],
-			[`brand-day:${user.id}`, 20, 86_400_000],
+			[`brand-day:${user.id}`, aiLimits().brandChecksPerDay, DAY_MS],
 		]);
 		if (!limit.ok) {
 			return NextResponse.json(

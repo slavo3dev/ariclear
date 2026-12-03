@@ -5,6 +5,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { clampScore, overallScore } from '@/lib/score';
+
 export type AnalyzeModelReport = {
 	human: {
 		clarityScore: number;
@@ -58,8 +60,8 @@ export function isAnalyzeReport(obj: any): obj is AnalyzeModelReport {
 	);
 }
 
-export const clampScore = (n: unknown): number =>
-	Math.min(100, Math.max(0, Math.round(typeof n === 'number' && Number.isFinite(n) ? n : 0)));
+// Re-exported for existing importers; the implementation lives in lib/score.
+export { clampScore };
 
 const str = (v: unknown, max: number): string =>
 	typeof v === 'string' ? v.slice(0, max) : '';
@@ -129,7 +131,7 @@ export function scanRowFromReport(r: AnalyzeModelReport): Record<string, unknown
 	const issues = r.human.topIssues as Array<{ issue: string; whyItHurts: string; fix: string }>;
 
 	return {
-		overall_score: Math.round((humanScore + aiScore) / 2),
+		overall_score: overallScore(humanScore, aiScore),
 		human_score: humanScore,
 		ai_score: aiScore,
 		human_clarity_description: r.human.whatItSeemsLike || null,

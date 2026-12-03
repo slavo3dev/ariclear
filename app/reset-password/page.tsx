@@ -24,8 +24,6 @@ export default function ResetPasswordPage() {
 				password,
 			});
 
-			if (error) throw error;
-
 			setSuccess('Password updated successfully. You can now log in.');
 
 			// Optional: auto-redirect after success
@@ -33,8 +31,16 @@ export default function ResetPasswordPage() {
 				router.push('/');
 			}, 2000);
 		} catch (err: unknown) {
-			const message = err instanceof Error ? err.message : 'Reset failed';
-			setError(message);
+			// Show the server's message, never axios's "Request failed with status code 400".
+			const serverMessage =
+				err && typeof err === 'object' && 'response' in err
+					? (err as { response?: { data?: { message?: unknown } } }).response?.data?.message
+					: undefined;
+			setError(
+				typeof serverMessage === 'string' && serverMessage
+					? serverMessage
+					: 'Could not update your password. Please try again.',
+			);
 		} finally {
 			setLoading(false);
 		}

@@ -1,0 +1,65 @@
+# Security
+
+**Status as of Phase 01 (2026-12-03, branch `phase-01-foundation`).** Each control below is marked **implemented** (in code, with tests where noted) or **open**. Update this file whenever a finding is fixed or found (see `AGENTS.md`).
+
+## 1. Security model
+
+| Layer | Control | Where | Status |
+|---|---|---|---|
+| Sessions | Supabase cookies set on the server; every route calls `auth.getUser()` (validated with Supabase, not just the cookie) | `app/api/**`, `lib/supabase/auth/server.ts` | implemented |
+| Auth gate | `proxy.ts` redirects signed-out page requests and returns 401 to account APIs; `?next=` is limited to same-site paths | `proxy.ts` | implemented, tested (`tests/api/auth.test.ts`) |
+| Authorization | Plan limits and paid features are checked on the server (`resolveEntitlements`, `scanDenial`, `featureDenial`); the scan count, site slot and report are saved atomically by `record_scan()` | `lib/entitlements*.ts`, `app/api/analyze` | implemented, tested |
+| Database | RLS on every table; users can only SELECT their own rows (and DELETE their own scans); all writes go through the service role or SECURITY DEFINER functions executable by `service_role` only | live schema: `supabase/baseline/` | implemented (verified live 2026-12-03) |
+| Payments | Stripe signature verified on the raw body; plan granted only by the webhook; idempotent on event id and session id; DB errors return 500 so Stripe retries | `app/api/billing/webhook` | implemented, tested (`tests/api/webhook.test.ts`) |
+| SSRF | Every user-supplied URL is fetched through `safeFetch`: http(s) only, ports 80/443, no credentials, DNS resolved and every address must be public, redirects re-checked on each hop, time and size caps | `lib/security/safeFetch.ts` | implemented, tested (`tests/unit/safeFetch.test.ts`) |
+| Prompt injection | Page and user text is fenced as untrusted data with a fixed rule in every system prompt; scores are clamped in code; output is schema-checked and size-capped | `lib/analysis/untrusted.ts`, `scanRow.ts` | implemented, tested |
+| Abuse and cost | Per-minute and per-day limits on every AI endpoint; timeouts and output caps on every model call; daily cap on two-model (Claude Opus) scans | `lib/ai/limits.ts`, `lib/security/rateLimit.ts` | implemented in Phase 01, tested |
+| Errors | Clients receive short, written-for-users messages; raw provider and database errors are never returned | all routes | implemented, tested for analyze, update-password, webhook |
+| Logging | Structured logs with error codes only; no user ids, emails or tokens | `lib/logger.ts` | implemented |
+| Cron | `Bearer CRON_SECRET`, compared in constant time; 503 when unset | `app/api/cron/rescan` | implemented |
+| Unsubscribe | HMAC-signed links | `lib/email/unsubscribe.ts` | implemented |
+
+## 2. Phase 01 changes
+
+| Finding (audit id) | Change | Status |
+|---|---|---|
+| S1 `/api/preorder` public, no rate limit, service-role key of a second project, returned the row and raw errors | Endpoint, `helpers/preorderRequest.ts`, the hero waitlist form and the mail-project client (`lib/supabase/mail`) removed. `SUPABASE_MAIL_*` env vars no longer used | **fixed** |
+| S2 `user_subscriptions` write policies unknown | Live schema inspected: only a SELECT policy exists, so users cannot insert, update or delete their plan row | **verified safe**; defence in depth in migration `20261203000000_least_privilege.sql` (applied 2026-12-03) |
+| S3 `/api/auth/update-password` no validation, no rate limit, raw error text | Requires a session, validates the body, 5/hour per user and 10/hour per IP, generic messages; reset page shows the server message instead of axios text | **fixed**, tested |
+| S4 no daily AI cost cap | `AI_SCANS_PER_DAY` (50), `AI_TWO_MODEL_SCANS_PER_DAY` (30; over it the scan uses GPT alone), `AI_BRAND_CHECKS_PER_DAY` (20); GPT calls now have a timeout (60 s), 1 retry and an output cap | **fixed**, tested |
+| S7 6to4, Teredo, site-local and documentation IPv6 ranges not blocked | Added `2002::/16`, `2001::/32`, `2001:db8::/32`, `100::/64`, `fec0::/10`, `192.88.99.0/24` | **fixed**, tested |
+| Rewrite tester prompt not fenced | Copy is fenced and `UNTRUSTED_RULE` added | **fixed** |
+| Broken auth error redirect (`/error` did not exist) | `/api/auth/confirm` now redirects to `/auth-error`; site-wide `not-found.tsx` added | **fixed** |
+| Grants wider than needed (live): `GRANT ALL` to `anon`/`authenticated` on account, billing and server-only tables; legacy `questions`, `comments`, `video_jobs` still accept inserts from any signed-in user | Migration `20261203000000_least_privilege.sql`: revokes client write/TRUNCATE privileges and drops the three legacy INSERT policies. No data is deleted | **fixed** (applied by the owner on 2026-12-03) |
+
+## 3. Open findings
+
+| # | Finding | Severity | Plan |
+|---|---|---|---|
+| O2 | Rate limits fall back to a per-instance memory counter if both Upstash and Supabase fail | Low–medium | Phase 02: fail closed for AI endpoints |
+| O3 | Sign-up reveals whether an email is registered (409); minimum password length is 6 | Low | Phase 02: neutral sign-up reply; raise minimum to 8 in Supabase Auth settings and in code together |
+| O4 | DNS-rebinding window in `safeFetch` (resolve, then fetch resolves again) | Low | Phase 02: pin the resolved address (custom dispatcher) |
+| O5 | `EMAIL_SIGNING_SECRET` falls back to `CRON_SECRET` | Low | Set a separate `EMAIL_SIGNING_SECRET` in Vercel before email goes live |
+| O6 | No security headers (CSP, HSTS, `frame-ancestors`, `X-Content-Type-Options`) | Low–medium | Phase 02: add in `next.config.ts` (CSP must allow GA and Stripe) |
+| O7 | GA loads without a consent banner (EU visitors) | Medium (privacy/legal) | Phase 02: Consent Mode v2 plus a banner |
+| O8 | History trend chart is gated in the UI only; the data is the user's own scans | Low (revenue, not data) | Accepted; revisit with the visibility product |
+| O9 | Brand alignment (Claude Haiku) is open to free accounts (20/day) | Low (cost ≈ $0.002/check) | Product decision |
+| O10 | No error tracking or alerting | Medium (operations) | Phase 02 |
+
+## 4. Credentials to revoke (owner action)
+
+These exist in the local `.env` (not committed; `.env*` is gitignored and absent from git history) but **no code uses them** after Phase 01. Revoke or rotate them at the provider, then remove them from `.env` and from Vercel. Agents must not delete them.
+
+| Variable / file | Used by | Action |
+|---|---|---|
+| `google-tts-credentials.json`, `GOOGLE_TTS_CREDENTIALS_PATH` | nothing (removed video feature) | Delete the key in Google Cloud → IAM → Service accounts, then delete the file |
+| `GEMINI_API_KEY` | nothing | Revoke in Google AI Studio |
+| `REPLICATE_API_TOKEN` | nothing | Revoke in Replicate |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | nothing | Rotate/revoke in Cloudinary |
+| `NEXT_PUBLIC_SUPABASE_MAIL_URL`, `NEXT_PUBLIC_SUPABASE_MAIL_ANON_KEY`, `SUPABASE_MAIL_SERVICE_ROLE_KEY` | nothing after `/api/preorder` was removed | Remove from Vercel; rotate the mail project's service-role key if the project is kept (it holds the old waitlist emails in `mailcollection`, which are kept) |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (unprefixed) | nothing (the app uses the `*_ARI_CLEAR_*` names) | Check which project they point to; remove if unused |
+| `NEXT_PUBLIC_ADMIN_EMAILS` | nothing | Remove (it would also be shipped to browsers) |
+
+## 5. Reporting
+
+Report security issues privately to hello@ariclear.com.

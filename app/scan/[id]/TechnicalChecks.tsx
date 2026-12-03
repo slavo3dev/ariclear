@@ -4,6 +4,7 @@
 // Deterministic technical readiness checks with copy-paste fixes.
 
 import { useCallback, useEffect, useState } from 'react';
+import { scoreText } from '@/lib/score';
 
 type Status = 'pass' | 'warn' | 'fail';
 
@@ -83,13 +84,7 @@ export function TechnicalChecks({ scanId }: { scanId: string }) {
 		load();
 	}, [load]);
 
-	const scoreColor = !report
-		? ''
-		: report.score >= 75
-			? 'text-green-700'
-			: report.score >= 50
-				? 'text-amber-700'
-				: 'text-red-700';
+	const scoreColor = report ? scoreText(report.score) : '';
 
 	return (
 		<div className='rounded-3xl border border-choco-100 bg-white p-5 shadow-sm'>

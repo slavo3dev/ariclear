@@ -1,11 +1,11 @@
 import { supabaseAriClearServer } from '@/lib/supabase/auth/server';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { createLogger, errorCode } from '@/lib/logger';
 
 const log = createLogger('scans/stats');
 
 // GET /api/scans/stats - Get statistics for the authenticated user
-export async function GET(request: NextRequest) {
+export async function GET() {
 	try {
 		const supabase = await supabaseAriClearServer();
 

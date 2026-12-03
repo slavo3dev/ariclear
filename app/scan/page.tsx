@@ -11,12 +11,10 @@ import {
 	Button,
 	useAuth,
 	AuthModal,
-	ScanResultsEnhanced,
 	usePreorder,
 } from '@ariclear/components';
 import { getTierLabel } from '@/lib/plans';
 import { httpReason, track } from '@/lib/analytics';
-import { reportFromAnalyze } from '@/lib/report/build';
 import { CUSTOM_PLAN, isLegion, PAID_PLANS, type PublicEntitlements } from '@/lib/entitlements';
 
 type ErrorCode =
@@ -520,7 +518,6 @@ export default function ScanPage() {
 				return;
 			}
 
-			setResult(json);
 			track('scan_complete', {
 				plan,
 				two_model: twoModel,
@@ -529,10 +526,12 @@ export default function ScanPage() {
 			});
 
 			// /api/analyze saves the scan itself and returns its id.
+			// The report lives at /scan/[id]; there is no inline result view.
 			if (json.scanId) {
 				toast.success('Scan saved!');
 				router.push(`/scan/${json.scanId}`);
 			} else {
+				setResult({ error: 'The scan finished but could not be saved. Please try again.' });
 				await fetchLimitStatus();
 			}
 		} catch {
@@ -541,15 +540,6 @@ export default function ScanPage() {
 			toast.error('Network error. Please try again.');
 		} finally {
 			setLoading(false);
-		}
-	};
-
-	const copyToClipboard = async (text: string) => {
-		try {
-			await navigator.clipboard.writeText(text);
-			toast.success('Copied to clipboard!');
-		} catch {
-			toast.error('Failed to copy');
 		}
 	};
 
@@ -696,18 +686,7 @@ export default function ScanPage() {
 						)}
 					</div>
 
-					{result &&
-						!isAtLimit &&
-						(result.error ? (
-							renderPostAnalyzeError(result)
-						) : (
-							<ScanResultsEnhanced
-								results={reportFromAnalyze(result, cleanedUrl)}
-								onCopyPrompt={copyToClipboard}
-								canDownloadPdf={limitStatus?.features.pdf ?? false}
-								onUpgradeClick={goToPricing}
-							/>
-						))}
+					{result?.error && !isAtLimit ? renderPostAnalyzeError(result) : null}
 				</div>
 			</main>
 

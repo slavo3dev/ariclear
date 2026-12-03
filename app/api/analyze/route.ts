@@ -7,7 +7,8 @@
 import { NextResponse } from 'next/server';
 import { runScan, ScanError } from '@/lib/analysis/runScan';
 import { supabaseAriClearServer } from '@/lib/supabase/auth/server';
-import { rateLimit } from '@/lib/security/rateLimit';
+import { rateLimit, rateLimitAll } from '@/lib/security/rateLimit';
+import { aiLimits, DAY_MS } from '@/lib/ai/limits';
 import { claimScanLimits, hasTwoModelScan, scanDenial } from '@/lib/entitlements';
 import {
 	getEntitlements,
@@ -45,10 +46,21 @@ export async function POST(req: Request) {
 			return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 		}
 
-		const limit = await rateLimit(`analyze:${user.id}`, 10, 60_000);
+		const limits = aiLimits();
+		const limit = await rateLimitAll([
+			[`analyze:${user.id}`, 10, 60_000],
+			// Daily cost cap for every plan (AI_SCANS_PER_DAY, default 50).
+			[`analyze-day:${user.id}`, limits.scansPerDay, DAY_MS],
+		]);
 		if (!limit.ok) {
 			return NextResponse.json(
-				{ error: 'Too many scans. Please wait a moment.', rateLimited: true },
+				{
+					error:
+						limit.retryAfterSec > 60
+							? 'You have reached the daily scan limit. Please try again tomorrow.'
+							: 'Too many scans. Please wait a moment.',
+					rateLimited: true,
+				},
 				{ status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
 			);
 		}
@@ -72,7 +84,17 @@ export async function POST(req: Request) {
 		const denied = scanDenial(ent, domain);
 		if (denied) return NextResponse.json(denied, { status: 403 });
 
-		const scan = await runScan(url, { twoModel: hasTwoModelScan(ent) });
+		// Two-model (Claude Opus) scans are capped per day; over the cap the
+		// scan still runs, with GPT alone, instead of being refused.
+		let twoModel = hasTwoModelScan(ent);
+		if (twoModel) {
+			const cap = await rateLimit(`two-model-day:${user.id}`, limits.twoModelScansPerDay, DAY_MS);
+			if (!cap.ok) {
+				twoModel = false;
+				log.info('two-model daily cap reached, using GPT alone');
+			}
+		}
+		const scan = await runScan(url, { twoModel });
 
 		// Count the scan, reserve the site slot and save the report atomically.
 		// Parallel requests that all passed the pre-check stop here; only the

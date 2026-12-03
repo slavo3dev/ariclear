@@ -1,5 +1,9 @@
 -- 20261116000100_lock_scan_writes.sql
 --
+-- STATUS: APPLIED in production (verified 2026-12-03 against the live schema,
+-- supabase/baseline/20261203_live_public_schema.sql). The "NOT APPLIED" note
+-- below is historical. Applied by hand in the SQL Editor, so the Supabase
+-- migration history table does not list it.
 -- Phase 2, part B. NOT APPLIED. Run it AFTER the Phase 2 code is deployed.
 -- (The Phase 1 code still saves scans from the browser-facing route; running
 -- this before the deploy would make those saves fail.)

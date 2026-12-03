@@ -15,6 +15,12 @@
 
   --color-cream-50:  #fefcf8;
   --color-cream-100: #f9f3e7;
+
+  /* Migrated from the old tailwind.config.ts (never loaded under Tailwind 4,
+     removed in Phase 01). Radius overrides were NOT migrated, so the current
+     look (Tailwind 4 default radii) is unchanged. */
+  --font-display: system-ui, Inter, sans-serif;
+  --shadow-soft: 0 18px 45px rgba(0, 0, 0, 0.08);
 }
 
 /* 2) Global defaults using those utilities */
